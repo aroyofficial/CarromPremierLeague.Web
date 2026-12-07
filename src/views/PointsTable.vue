@@ -65,6 +65,10 @@
 
 			<div v-if="standings.length && (isSeasonEnded() || isLeagueStageCompleted())" class="legend">
 				<span v-if="isSeasonEnded()"><i class="dot winner"></i>Champion</span>
+				<template v-else-if="standings.length >= 8">
+					<span><i class="dot finalist"></i>Qualifier 1 (#1–#2)</span>
+					<span><i class="dot eliminator"></i>Eliminator (#3–#4)</span>
+				</template>
 				<template v-else-if="standings.length > 4">
 					<span><i class="dot finalist"></i>Qualified for Final</span>
 					<span><i class="dot eliminator"></i>Eliminator</span>
@@ -168,6 +172,11 @@ const isLeagueStageCompleted = () => {
 const getRowClassName = (row, index) => {
 	if (isWinnerRow(row)) return "winner-row";
 	if (!isLeagueStageCompleted()) return "";
+	if (standings.value.length >= 8) {
+		if (index < 2) return "finalist-row";
+		if (index === 2 || index === 3) return "eliminator-row";
+		return "";
+	}
 	if (standings.value.length > 4) {
 		if (index === 0) return "finalist-row";
 		if (index === 1 || index === 2) return "eliminator-row";

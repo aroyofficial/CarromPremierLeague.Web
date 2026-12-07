@@ -70,7 +70,10 @@ import SeasonCountdown from "@/components/SeasonCountdown.vue";
 import EntityImage from "@/components/EntityImage.vue";
 import PageFireworks from "@/components/PageFireworks.vue";
 import { useSeasonStore } from "@/store/seasonStore";
+import { useSettingsStore } from "@/store/settingsStore";
 import { useTeamStore } from "@/store/teamStore";
+import { regulationMinuteLabel } from "@/utils/regulationTime";
+import { heroQueenClause, rulesCardText } from "@/utils/queenRules";
 import { seasonService } from "@/services/seasonService";
 import { Routes, LEAGUE_TIMEZONE, SeasonStatus } from "@/utils/constants";
 import { championFromTable, countdownSeason, currentShownSeason } from "@/utils/champion";
@@ -78,6 +81,7 @@ import { areas } from "@/utils/realtimeRules";
 import { useLive } from "@/utils/useLive";
 import { holdPageData, settlePageLoader } from "@/utils/common";
 const seasonStore = useSeasonStore();
+const settingsStore = useSettingsStore();
 const teamStore = useTeamStore();
 const champion = ref(null);
 const currentFinished = ref(false);
@@ -150,13 +154,13 @@ const floatingCoins = Array.from({ length: 14 }, (_, i) => ({
 	},
 }));
 
-const quickLinks = [
+const quickLinks = computed(() => [
 	{ to: Routes.SCHEDULE, icon: "📅", title: "Schedule", text: "Live matches, results, and win chances" },
 	{ to: Routes.POINTS_TABLE, icon: "📊", title: "Points Table", text: "Live standings and tie-breakers" },
-	{ to: Routes.RULES, icon: "📜", title: "Rules", text: "15-minute games and Golden Strike" },
+	{ to: Routes.RULES, icon: "📜", title: "Rules", text: rulesCardText(settingsStore) },
 	{ to: Routes.TEAMS, icon: "🛡️", title: "Teams", text: "Season rosters and title history" },
 	{ to: Routes.PLAYERS, icon: "🎯", title: "Players", text: "Profiles and career numbers" },
-];
+]);
 
 const seasonStart = (season) => dayjs.tz(`${season.start_date} 00:00`, LEAGUE_TIMEZONE);
 
@@ -187,7 +191,8 @@ const heroSubtitle = computed(() => {
 		return "Dates for the next season will be announced soon. Stay tuned!";
 	}
 	const start = seasonStart(upcomingSeason.value).format("dddd, D MMMM YYYY");
-	return `The season opens on ${start}, with the first strike — fifteen-minute games, and a new champion to crown.`;
+	const length = regulationMinuteLabel(settingsStore.regulation_minutes);
+	return `The season opens on ${start}, with the first strike — ${length} games, and a new champion to crown.${heroQueenClause(settingsStore)}`;
 });
 
 const onCountdownFinished = () => {

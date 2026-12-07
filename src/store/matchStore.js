@@ -54,6 +54,14 @@ export const useMatchStore = defineStore("match", {
 				this.loading = false;
 			}
 		},
+		async surrenderMatch(matchId, teamId) {
+			const response = await matchService.surrender(matchId, teamId);
+			const index = this.matches.findIndex((match) => match.id === matchId);
+			if (index !== -1) {
+				this.matches[index] = { ...this.matches[index], ...response.data };
+			}
+			return response.data;
+		},
 		async resetMatch(matchId) {
 			const response = await matchService.reset(matchId);
 			const index = this.matches.findIndex((match) => match.id === matchId);

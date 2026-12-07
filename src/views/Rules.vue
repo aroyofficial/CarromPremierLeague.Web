@@ -48,7 +48,7 @@
 				<section id="format" class="rule-card">
 					<h2><span aria-hidden="true">🎯</span> Match Format &amp; Gameplay</h2>
 					<p>
-						Each match is played to a fixed clock. The board has 9 white coins and 9 black coins.
+						Each match is played to a fixed clock. {{ leagueBoardSentence }}
 						One team plays each colour, so a team cannot be credited with more than 9 of its own coins.
 					</p>
 					<ul>
@@ -63,8 +63,7 @@
 							<b>Queen:</b> {{ leagueQueenSentence }}
 						</li>
 						<li>
-							<b>Winner:</b> The team with more coins pocketed wins the match and receives 2 points.
-							An equal score is a tie.
+							<b>Winner:</b> {{ leagueWinnerSentence }}
 						</li>
 					</ul>
 
@@ -149,9 +148,7 @@
 						</div>
 					</div>
 					<p>
-						A league tie is awarded when regulation time ends with the same number of white and black
-						coins left. Each team receives 1 point. A final or eliminator that is still tied after {{ extraMinutes }}
-						extra minutes is decided by Golden Strike, so those matches do not share the point.
+						{{ leagueTieSentence }}
 					</p>
 				</section>
 
@@ -197,6 +194,7 @@
 
 				<section id="golden-strike" class="rule-card highlight">
 					<h2><span aria-hidden="true">🥇</span> Golden Strike</h2>
+					<p>{{ goldenStrikeQueenNote }}</p>
 					<ol>
 						<li>A single Queen is placed at the center of the board.</li>
 						<li>A toss decides the first striker.</li>
@@ -223,10 +221,16 @@
 							for either place schedules Golden Strike first.
 						</li>
 						<li>
-							<b>More than four teams:</b> When the league is complete, the system schedules an
+							<b>Five to seven teams:</b> When the league is complete, the system schedules an
 							eliminator between #2 and #3, then a final between #1 and the eliminator winner. The
 							eliminator and the final are shown as TBD against TBD until both of their teams are
 							known. A tie for #1 or for an eliminator place schedules Golden Strike first.
+						</li>
+						<li>
+							<b>Eight or more teams:</b> When the league is complete, #1 and #2 play Qualifier 1
+							(winner goes directly to the Final), while #3 and #4 play the Eliminator. The Qualifier 1
+							loser plays the Eliminator winner in Qualifier 2, and the Qualifier 2 winner takes the
+							second place in the Final.
 						</li>
 					</ul>
 				</section>
@@ -239,15 +243,22 @@
 <script setup>
 import { computed, ref, watch, onMounted, onUnmounted } from "vue";
 import { useSettingsStore } from "@/store/settingsStore";
+import {
+	goldenStrikeQueenNote as goldenStrikeQueenCopy,
+	leagueBoardSentence as leagueBoardCopy,
+	leagueQueenSentence as leagueQueenCopy,
+	leagueTieSentence as leagueTieCopy,
+	leagueWinnerSentence as leagueWinnerCopy,
+} from "@/utils/queenRules";
 
 const settingsStore = useSettingsStore();
 const regulationMinutes = computed(() => settingsStore.regulation_minutes);
 const extraMinutes = computed(() => settingsStore.extra_minutes);
-const leagueQueenSentence = computed(() => {
-	if (!settingsStore.league_queen) return "The Queen stays off the board during league regulation.";
-	if (settingsStore.queen_needs_cover) return "The Queen is in play during league regulation and must be covered.";
-	return "The Queen is in play during league regulation. No cover is required.";
-});
+const leagueQueenSentence = computed(() => leagueQueenCopy(settingsStore));
+const leagueBoardSentence = computed(() => leagueBoardCopy(settingsStore));
+const leagueWinnerSentence = computed(() => leagueWinnerCopy(settingsStore));
+const leagueTieSentence = computed(() => leagueTieCopy(settingsStore, settingsStore.extra_minutes));
+const goldenStrikeQueenNote = computed(() => goldenStrikeQueenCopy());
 
 const sections = [
 	{ id: "about", icon: "🏆", title: "About CPL" },

@@ -423,10 +423,30 @@ html.dark .admin-sidebar {
 	overscroll-behavior: contain;
 }
 
+.admin-shell.is-expanded {
+	.admin-sidebar,
+	.sidebar-nav {
+		align-items: stretch;
+	}
+
+	.sidebar-nav,
+	.sidebar-link {
+		width: 100%;
+		max-width: 100%;
+		box-sizing: border-box;
+	}
+
+	.sidebar-link {
+		justify-content: flex-start;
+	}
+}
+
 .sidebar-link {
 	display: flex;
 	align-items: center;
+	align-self: stretch;
 	gap: 12px;
+	box-sizing: border-box;
 	min-height: 44px;
 	padding: 10px 12px;
 	border-radius: 12px;

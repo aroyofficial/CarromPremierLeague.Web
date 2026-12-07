@@ -29,6 +29,10 @@ export const matchService = {
 		return await api.post(`matches/${matchId}/reset`);
 	},
 
+	async surrender(matchId, teamId) {
+		return await api.post(`matches/${matchId}/surrender`, { team_id: teamId });
+	},
+
 	async getStats(matchId) {
 		return await api.get(`matches/${matchId}/stats`);
 	},

@@ -85,14 +85,16 @@
 				</el-form-item>
 				<el-form-item label="Country code (optional)" prop="phone_code" data-prop="phone_code">
 					<el-select
-						v-model="form.phone_code"
+						v-model="phoneIso"
 						filterable
 						clearable
 						placeholder="Code"
 						:disabled="removePhone"
-						@change="formRef?.validateField('phone_number')"
+						:filter-method="filterPhoneCode"
+						@change="onPhoneCountry"
+						@visible-change="onPhoneCodeOpen"
 					>
-						<el-option v-for="country in phoneCountries" :key="country.code" :label="country.label" :value="country.code" />
+						<el-option v-for="country in shownPhoneCountries" :key="country.iso" :label="country.label" :value="country.iso" />
 					</el-select>
 				</el-form-item>
 				<el-form-item
@@ -108,7 +110,7 @@
 						autocomplete="off"
 						placeholder="10 digits"
 						:disabled="removePhone"
-						@update:model-value="form.phone_number = limitContactDigits($event); phoneServerError = ''"
+						@update:model-value="onPhoneInput"
 					/>
 				</el-form-item>
 				<el-form-item v-if="editingId" class="span-2" data-prop="remove_phone">
@@ -157,6 +159,7 @@ import { playerName } from "@/utils/media";
 import { usePlayerStore } from "@/store/playerStore";
 import { notify } from "@/utils/notify";
 import { limitContactDigits, optionalContactError } from "@/utils/contactNumber";
+import { filterPhoneCountries, phoneCountryOptions } from "@/utils/phoneCountries";
 import { validateForm } from "@/utils/formValidation";
 import EntityImage from "@/components/EntityImage.vue";
 import ImageUploadField from "@/components/admin/ImageUploadField.vue";
@@ -225,11 +228,34 @@ const emptyForm = () => ({
 	phone_number: "",
 });
 const form = reactive(emptyForm());
-const phoneCountries = computed(() =>
-	countries.value
-		.filter((country) => country.phone_code)
-		.map((country) => ({ code: country.phone_code, label: `${country.name} (${country.phone_code})` })),
-);
+const phoneIso = ref("");
+const phoneQuery = ref("");
+const phoneCountries = computed(() => phoneCountryOptions(countries.value));
+const shownPhoneCountries = computed(() => filterPhoneCountries(phoneCountries.value, phoneQuery.value));
+const filterPhoneCode = (query) => {
+	phoneQuery.value = query;
+};
+const onPhoneCodeOpen = (open) => {
+	if (!open) phoneQuery.value = "";
+};
+const onPhoneCountry = (iso) => {
+	const country = phoneCountries.value.find((item) => item.iso === iso);
+	form.phone_code = country?.code || "";
+	syncPhoneError();
+};
+const syncPhoneError = () => {
+	phoneServerError.value = "";
+	const problem = removePhone.value ? "" : optionalContactError((form.phone_number || "").trim(), form.phone_code || null);
+	if (!problem) {
+		formRef.value?.clearValidate("phone_number");
+		return;
+	}
+	formRef.value?.validateField("phone_number").catch(() => undefined);
+};
+const onPhoneInput = (value) => {
+	form.phone_number = limitContactDigits(value);
+	syncPhoneError();
+};
 const editingAvatar = ref("");
 const pendingPhoto = ref(null);
 const pendingLink = ref("");
@@ -253,7 +279,7 @@ const rules = {
 				const problem = optionalContactError((value || "").trim(), form.phone_code || null);
 				return problem ? callback(new Error(problem)) : callback();
 			},
-			trigger: "blur",
+			trigger: ["blur", "change"],
 		},
 	],
 };
@@ -267,6 +293,8 @@ const openCreate = () => {
 	formError.value = "";
 	phoneServerError.value = "";
 	removePhone.value = false;
+	phoneIso.value = "";
+	phoneQuery.value = "";
 	Object.assign(form, emptyForm());
 	dialogOpen.value = true;
 	formRef.value?.clearValidate();
@@ -281,6 +309,8 @@ const openEdit = (player) => {
 	formError.value = "";
 	phoneServerError.value = "";
 	removePhone.value = false;
+	phoneIso.value = "";
+	phoneQuery.value = "";
 	Object.assign(form, {
 		...emptyForm(),
 		first_name: player.first_name,

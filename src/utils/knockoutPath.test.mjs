@@ -1,0 +1,185 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import {
+	buildSeasonKnockoutAnalysis,
+	describeKnockoutFormat,
+	isLeagueStageOpen,
+} from "./knockoutPath.js";
+
+test("describeKnockoutFormat returns the three bracket formats based on season team count", () => {
+	// <= 4 teams: direct final #1 vs #2
+	const f4 = describeKnockoutFormat(4);
+	assert.equal(f4.format, "final");
+	assert.equal(f4.spots, 2);
+	assert.equal(f4.steps.length, 1);
+	assert.equal(f4.steps[0].stage, "Final");
+	assert.equal(f4.steps[0].matchup, "#1 vs #2");
+
+	// > 4 and < 8 teams (5 to 7): eliminator #2 vs #3, winner plays #1 in final
+	const f6 = describeKnockoutFormat(6);
+	assert.equal(f6.format, "eliminator");
+	assert.equal(f6.spots, 3);
+	assert.equal(f6.steps.length, 2);
+	assert.equal(f6.steps[0].stage, "Eliminator");
+	assert.equal(f6.steps[0].matchup, "#2 vs #3");
+	assert.equal(f6.steps[1].stage, "Final");
+	assert.equal(f6.steps[1].matchup, "#1 vs Eliminator Winner");
+
+	// >= 8 teams: Qualifier 1 (#1 vs #2), Eliminator (#3 vs #4), Qualifier 2 (Q1 Loser vs Eliminator Winner), Final
+	const f8 = describeKnockoutFormat(8);
+	assert.equal(f8.format, "full");
+	assert.equal(f8.spots, 4);
+	assert.equal(f8.steps.length, 4);
+	assert.equal(f8.steps[0].stage, "Qualifier 1");
+	assert.equal(f8.steps[0].matchup, "#1 vs #2");
+	assert.equal(f8.steps[1].stage, "Eliminator");
+	assert.equal(f8.steps[1].matchup, "#3 vs #4");
+	assert.equal(f8.steps[2].stage, "Qualifier 2");
+	assert.match(f8.steps[2].matchup, /Qualifier 1 Loser/i);
+	assert.match(f8.steps[2].matchup, /Eliminator Winner/i);
+	assert.equal(f8.steps[3].stage, "Final");
+});
+
+test("isLeagueStageOpen is true while league matches remain unplayed and false once all are played", () => {
+	const openMatches = [
+		{ id: 1, category: 1, status: 3 },
+		{ id: 2, category: 1, status: 1 },
+	];
+	assert.equal(isLeagueStageOpen(openMatches, 2), true);
+
+	const completedLeague = [
+		{ id: 1, category: 1, status: 3 },
+		{ id: 2, category: 1, status: 3 },
+		{ id: 3, category: 2, status: 1 }, // Final still scheduled
+	];
+	assert.equal(isLeagueStageOpen(completedLeague, 2), false);
+});
+
+test("4-team season detects clinched, contending (via wins or NET points), and eliminated teams", () => {
+	const teams = [
+		{ id: 1, name: "Alpha" },
+		{ id: 2, name: "Bravo" },
+		{ id: 3, name: "Charlie" },
+		{ id: 4, name: "Delta" },
+	];
+
+	// 4 teams single round-robin = 6 matches total; 5 played, 1 remaining (Bravo vs Charlie)
+	const matches = [
+		{ id: 1, order: 1, category: 1, status: 3, team1: 1, team2: 2, outcome: 1, net_points: 5 }, // Alpha +2 (+5), Bravo 0 (-5)
+		{ id: 2, order: 2, category: 1, status: 3, team1: 1, team2: 3, outcome: 1, net_points: 4 }, // Alpha +2 (+9), Charlie 0 (-4)
+		{ id: 3, order: 3, category: 1, status: 3, team1: 1, team2: 4, outcome: 1, net_points: 6 }, // Alpha +2 (+15), Delta 0 (-6)
+		{ id: 4, order: 4, category: 1, status: 3, team1: 2, team2: 4, outcome: 1, net_points: 3 }, // Bravo +2 (-2), Delta 0 (-9)
+		{ id: 5, order: 5, category: 1, status: 3, team1: 3, team2: 4, outcome: 1, net_points: 2 }, // Charlie +2 (-2), Delta 0 (-11)
+		{ id: 6, order: 6, category: 1, status: 1, team1: 2, team2: 3, outcome: null, net_points: null }, // Remaining!
+	];
+
+	const analysis = buildSeasonKnockoutAnalysis({ teams, matches, playerStats: [] });
+	assert.equal(analysis.leagueOpen, true);
+	assert.equal(analysis.format.spots, 2);
+
+	// Alpha has 6 pts (finished all 3 matches); max anyone else can reach is 4 pts -> Clinched!
+	const alpha = analysis.byTeam.get(1);
+	assert.equal(alpha.isClinched, true);
+	assert.equal(alpha.isEliminated, false);
+	assert.equal(alpha.probability, 100);
+
+	// Delta has 0 pts and 0 remaining matches -> Eliminated!
+	const delta = analysis.byTeam.get(4);
+	assert.equal(delta.isEliminated, true);
+	assert.equal(delta.probability, 0);
+
+	// Bravo (2 pts, -2 NET) vs Charlie (2 pts, -2 NET) play each other in the last match:
+	// Winner reaches 4 pts and qualifies outright.
+	const bravo = analysis.byTeam.get(2);
+	assert.equal(bravo.isClinched, false);
+	assert.equal(bravo.isEliminated, false);
+	assert.equal(bravo.remainingCount, 1);
+	const winCombo = bravo.combinations.find((c) => c.wins === 1 && c.losses === 0);
+	assert.ok(winCombo);
+	assert.equal(winCombo.guaranteed, true);
+	assert.equal(winCombo.finalPoints, 4);
+
+	const lossCombo = bravo.combinations.find((c) => c.wins === 0 && c.losses === 1);
+	assert.ok(lossCombo);
+	assert.equal(lossCombo.qualifies, false);
+});
+
+test("NET points requirement is computed when a team can only catch a rival on equal points", () => {
+	const teams = [
+		{ id: 1, name: "Alpha" },
+		{ id: 2, name: "Bravo" },
+		{ id: 3, name: "Charlie" },
+		{ id: 4, name: "Delta" },
+	];
+
+	// Suppose Alpha has 6 pts (+12 NET, all 3 played), Bravo has 4 pts (+4 NET, all 3 played),
+	// Charlie has 2 pts (+1 NET, 2 played) and plays Delta (0 pts, -17 NET, 2 played).
+	// Charlie can reach 4 pts with a win over Delta, tying Bravo at 4 pts, and needs NET swing >= +3 to reach +4 NET.
+	const standings = [
+		{ team_id: 1, team_name: "Alpha", matches_played: 3, wins: 3, draws: 0, points: 6, net_points: 12 },
+		{ team_id: 2, team_name: "Bravo", matches_played: 3, wins: 2, draws: 0, points: 4, net_points: 4 },
+		{ team_id: 3, team_name: "Charlie", matches_played: 2, wins: 1, draws: 0, points: 2, net_points: 1 },
+		{ team_id: 4, team_name: "Delta", matches_played: 2, wins: 0, draws: 0, points: 0, net_points: -17 },
+	];
+	const matches = [
+		{ id: 1, order: 1, category: 1, status: 3, team1: 1, team2: 2, outcome: 1, net_points: 4 },
+		{ id: 2, order: 2, category: 1, status: 3, team1: 1, team2: 3, outcome: 1, net_points: 4 },
+		{ id: 3, order: 3, category: 1, status: 3, team1: 1, team2: 4, outcome: 1, net_points: 4 },
+		{ id: 4, order: 4, category: 1, status: 3, team1: 2, team2: 3, outcome: 1, net_points: 3 },
+		{ id: 5, order: 5, category: 1, status: 3, team1: 2, team2: 4, outcome: 1, net_points: 5 },
+		{ id: 6, order: 6, category: 1, status: 1, team1: 3, team2: 4, outcome: null, net_points: null },
+	];
+
+	const analysis = buildSeasonKnockoutAnalysis({ teams, standings, matches, playerStats: [] });
+	const charlie = analysis.byTeam.get(3);
+	assert.equal(charlie.isEliminated, false);
+	const winCombo = charlie.combinations.find((c) => c.wins === 1);
+	assert.equal(winCombo.status, "net_tiebreak");
+	assert.equal(winCombo.requiredNetSwing, 3);
+	assert.match(winCombo.netRequirementText, /\+3/);
+	assert.match(winCombo.netRequirementText, /Bravo/);
+});
+
+test("probability algorithm uses player stats when available and falls back cleanly when unavailable", () => {
+	const teams = [
+		{ id: 1, name: "Titans" },
+		{ id: 2, name: "Royals" },
+		{ id: 3, name: "Strikers" },
+		{ id: 4, name: "Kings" },
+		{ id: 5, name: "Warriors" },
+		{ id: 6, name: "Falcons" },
+	];
+
+	const withoutStats = buildSeasonKnockoutAnalysis({
+		teams,
+		standings: [],
+		matches: [],
+		playerStats: [],
+	});
+	assert.equal(withoutStats.format.spots, 3);
+	assert.equal(withoutStats.byTeam.get(1).playerStatsAvailable, false);
+	assert.ok(withoutStats.byTeam.get(1).probability >= 45 && withoutStats.byTeam.get(1).probability <= 55);
+
+	// Now provide strong player stats for Team 1
+	const playerStats = [
+		{ player_id: 101, first_name: "A", last_name: "One", team_id: 1, matches_played: 3, coins_pocketed: 24, coins_fined: 0, strikers_pocketed: 0 },
+		{ player_id: 102, first_name: "B", last_name: "Two", team_id: 2, matches_played: 3, coins_pocketed: 6, coins_fined: 4, strikers_pocketed: 3 },
+	];
+	const withStats = buildSeasonKnockoutAnalysis({
+		teams,
+		standings: [],
+		matches: [],
+		playerStats,
+	});
+	assert.equal(withStats.byTeam.get(1).playerStatsAvailable, true);
+	assert.ok(withStats.byTeam.get(1).probability > withStats.byTeam.get(2).probability);
+});
+
+test("8-team season uses Qualifier 1, Eliminator, Qualifier 2 & Final (Top 4)", () => {
+	const teams = Array.from({ length: 8 }, (_, idx) => ({ id: idx + 1, name: `Team ${idx + 1}` }));
+	const analysis = buildSeasonKnockoutAnalysis({ teams, standings: [], matches: [], playerStats: [] });
+	assert.equal(analysis.format.format, "full");
+	assert.equal(analysis.format.spots, 4);
+	assert.equal(analysis.byTeam.get(1).spots, 4);
+	assert.ok(analysis.byTeam.get(1).combinations.length > 0);
+});

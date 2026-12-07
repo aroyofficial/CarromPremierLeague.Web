@@ -47,6 +47,7 @@
 		</div>
 
 		<p class="sc-toss">{{ tossLine(match) }}</p>
+		<p v-if="queenFormat" class="sc-queen">{{ queenFormat }}</p>
 
 		<div class="sc-tables">
 			<div v-for="side in sides" :key="side.key" class="sc-table">
@@ -90,12 +91,14 @@ import {
 	firstName,
 	isLive,
 	isPlayed,
+	matchFormatLabel,
 	matchLabel,
 	resultLine,
 	scorecardTotals,
 	statusLabel,
 	tossLine,
 } from "@/utils/widgetScore";
+import { queenInLeague } from "@/utils/queenRules";
 import BroadcastPicture from "./BroadcastPicture.vue";
 
 const props = defineProps({
@@ -108,7 +111,11 @@ const props = defineProps({
 const match = computed(() => props.bundle?.match || props.snapshot?.match || {});
 const playersSource = computed(() => props.bundle?.players || props.snapshot?.players || { team1: [], team2: [] });
 const totals = computed(() => scorecardTotals(playersSource.value));
-const clockState = computed(() => formatMatchClock(match.value, props.clock || props.snapshot?.clock || {}, props.nowMs));
+const clockSource = computed(() => props.clock || props.snapshot?.clock || {});
+const clockState = computed(() => formatMatchClock(match.value, clockSource.value, props.nowMs));
+const queenFormat = computed(() =>
+	match.value.category === 1 && queenInLeague(clockSource.value) ? matchFormatLabel(1, clockSource.value) : "",
+);
 const badgeClass = computed(() => {
 	if (isLive(match.value)) return "is-live";
 	if (isPlayed(match.value)) return "is-final";
@@ -196,6 +203,15 @@ const sides = computed(() => [
 	font-size: 21px;
 	font-weight: 600;
 	color: var(--bc-accent-soft);
+}
+
+.sc-queen {
+	margin: -8px 0 20px;
+	text-align: center;
+	font-size: 18px;
+	font-weight: 700;
+	letter-spacing: 0.04em;
+	color: var(--bc-accent, #f5b82e);
 }
 
 .sc-tables {

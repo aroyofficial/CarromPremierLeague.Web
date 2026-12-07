@@ -30,7 +30,7 @@
 				<el-table-column label="Category" width="110">
 					<template #default="{ row }">{{ categoryName(row.category) }}</template>
 				</el-table-column>
-				<el-table-column label="Format" width="168">
+				<el-table-column label="Format" width="280">
 					<template #default="{ row }">
 						<el-tag size="small" effect="plain">{{ matchFormat(row.category) }}</el-tag>
 					</template>
@@ -49,7 +49,7 @@
 						<el-tag :type="stageMeta(row).tag" size="small">{{ stageMeta(row).label }}</el-tag>
 					</template>
 				</el-table-column>
-				<el-table-column label="Result" min-width="156">
+				<el-table-column label="Result" min-width="240">
 					<template #default="{ row }">{{ resultText(row) }}</template>
 				</el-table-column>
 				<el-table-column v-if="hasRowActions" label="" width="300" align="right">
@@ -93,6 +93,12 @@
 										</el-dropdown-item>
 										<el-dropdown-item v-if="rowCommands(row).includes('start')" command="start">Start / Toss</el-dropdown-item>
 										<el-dropdown-item v-if="rowCommands(row).includes('live')" command="live">Open live match</el-dropdown-item>
+										<el-dropdown-item v-if="rowCommands(row).includes('surrender-1')" command="surrender-1">
+											Surrender {{ teamName(row.team1) }}
+										</el-dropdown-item>
+										<el-dropdown-item v-if="rowCommands(row).includes('surrender-2')" command="surrender-2">
+											Surrender {{ teamName(row.team2) }}
+										</el-dropdown-item>
 										<el-dropdown-item v-if="rowCommands(row).includes('reset')" command="reset">Reset match</el-dropdown-item>
 										<el-dropdown-item v-if="rowCommands(row).includes('reset-toss')" command="reset-toss">
 											Reset toss
@@ -138,7 +144,7 @@
 					type="warning"
 					:closable="false"
 					show-icon
-					:title="form.category === 1 ? 'League: 15-minute regulation only.' : form.category === 7 ? 'Golden Strike: record the winner. It does not use the match clock.' : 'Knockout: 15-minute regulation, five-minute extra time for a tie, then Golden Strike.'"
+					:title="createRuleTitle"
 				/>
 			</el-form>
 			<div v-if="editingMatch" class="span-2 scorecard-editor">
@@ -217,12 +223,15 @@ import { usePermissions } from "@/utils/permissions";
 import { areas } from "@/utils/realtimeRules";
 import { useFillHeight } from "@/utils/useFillHeight";
 import { useAdminLive } from "@/utils/useLive";
-import { awaitsCompletion, isConcluded, isReady, MATCH_STAGE_META, matchStage } from "@/utils/widgetScore";
+import { awaitsCompletion, isConcluded, isReady, MATCH_STAGE_META, matchStage, resultLine } from "@/utils/widgetScore";
+import { useSettingsStore } from "@/store/settingsStore";
+import { knockoutFormatLabel, leagueFormatLabel, matchCreateRule } from "@/utils/queenRules";
 
 const { Permission, can, canAny, canAll } = usePermissions();
 const { box: tableBox, height: tableHeight } = useFillHeight();
 const teamStore = useTeamStore();
 const rosterStore = useRosterStore();
+const settingsStore = useSettingsStore();
 
 const playedStatusId = MatchStatus.find((status) => status.name === "Played")?.id;
 const inProgressStatusId = MatchStatus.find((status) => status.name === "In Progress")?.id;
@@ -273,6 +282,7 @@ const rowCommands = (row) => {
 	if (isConcluded(row) && can(Permission.MATCHES_UPDATE)) commands.push("reopen");
 	if (row.status === 1 && canRunMatch()) commands.push("start");
 	if (row.status === inProgressStatusId && canRunMatch()) commands.push("live");
+	if (canSurrenderRow(row)) commands.push("surrender-1", "surrender-2");
 	if (row.status !== 1 && can(Permission.MATCHES_RESET)) commands.push("reset");
 	if (canResetToss(row) && can(Permission.MATCHES_UPDATE)) commands.push("reset-toss");
 	if (can(Permission.MATCHES_DELETE)) commands.push("delete");
@@ -302,9 +312,9 @@ const categoryName = (id) => MatchCategory.find((item) => item.id === id)?.name 
 const statusName = (id) => MatchStatus.find((item) => item.id === id)?.name || `#${id}`;
 const statusTag = (id) => ({ 1: "info", 2: "warning", 3: "success" })[id] || "info";
 const matchFormat = (category) => {
-	if (category === 1) return "15 min regulation";
+	if (category === 1) return leagueFormatLabel(settingsStore);
 	if (category === 7) return "Winner selection";
-	return "15 min + 5 min if tied";
+	return knockoutFormatLabel(settingsStore);
 };
 const teamOptions = computed(() => {
 	const ids = new Set(seasonTeams.value.map((team) => team.team_id));
@@ -324,15 +334,38 @@ const tossWinnerName = (match) => {
 
 const canResetToss = (match) => match.status === 1 && tossWinnerName(match) !== "";
 
+const canSurrenderRow = (row) =>
+	can(Permission.MATCHES_UPDATE) && hasBothTeams(row) && row.status !== playedStatusId;
+
 const resultText = (match) => {
-	if (match.outcome === MatchOutcome.Team1Won || match.outcome === MatchOutcome.Team2Won) {
-		const winner = match.outcome === MatchOutcome.Team1Won ? match.team1 : match.team2;
-		const points = match.net_points != null ? ` by ${match.net_points}` : "";
-		return `${teamName(winner)} won${points}`;
-	}
+	const line = resultLine({
+		...match,
+		team1: { id: match.team1, name: teamName(match.team1) },
+		team2: { id: match.team2, name: teamName(match.team2) },
+	});
+	if (line) return line;
 	const tossWinner = tossWinnerName(match);
 	if (match.status === 1 && tossWinner) return `${tossWinner} won the toss`;
 	return match.status === 3 ? "No result" : "–";
+};
+
+const surrender = async (match, teamId) => {
+	const otherId = teamId === match.team1 ? match.team2 : match.team1;
+	const giver = teamName(teamId);
+	const other = teamName(otherId);
+	const confirmed = await ElMessageBox.confirm(
+		`${giver} surrenders. The match will not be played and ${other} receives 2 points.`,
+		"Record a surrender?",
+		{ confirmButtonText: "Surrender", cancelButtonText: "Cancel", type: "warning" },
+	)
+		.then(() => true)
+		.catch(() => false);
+	if (!confirmed) return;
+	const { ok } = await runAction(
+		() => adminApi.matches.surrender(match.id, teamId),
+		`${giver} surrendered. ${other} is awarded 2 points.`,
+	);
+	if (ok) await loadSeason();
 };
 
 const loadSeason = async () => {
@@ -353,6 +386,7 @@ const saving = ref(false);
 const editingMatch = ref(null);
 const formRef = ref(null);
 const form = reactive({});
+const createRuleTitle = computed(() => matchCreateRule(settingsStore, form.category));
 const editScoreRows = ref([]);
 const editScoreLoading = ref(false);
 const seasonRoster = ref([]);
@@ -657,6 +691,8 @@ const runRowCommand = (command, match) => {
 	else if (command === "reopen") setConcludedState(match, false);
 	else if (command === "start") openMatchRunner(match);
 	else if (command === "live") openMatchRunner(match, { directStage: true });
+	else if (command === "surrender-1") surrender(match, match.team1);
+	else if (command === "surrender-2") surrender(match, match.team2);
 	else if (command === "reset") reset(match);
 	else if (command === "reset-toss") resetToss(match);
 	else if (command === "delete") remove(match);

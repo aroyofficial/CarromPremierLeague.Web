@@ -55,6 +55,9 @@
 									</span>
 									<span class="score-num">{{ scoreLine(match) }}</span>
 								</div>
+								<div v-else-if="isPlayed(match) && match.surrendered_by" class="score">
+									<span class="surrender-mark">Surrender</span>
+								</div>
 								<div v-else-if="isPlayed(match) && match.players.length" class="score">
 									<span class="score-num">{{ scoreLine(match) }}</span>
 									<span class="score-caption" :class="{ 'is-extra': showMatchClock(match) && finishInfo(match).extra }">{{ playedClockText(match) }}</span>
@@ -81,6 +84,8 @@
 								<EntityImage :src="teamLogo(match.team2_id)" :name="match.team2_name || 'TBD'" kind="team" class="crest" />
 							</div>
 						</div>
+
+						<p v-if="isPlayed(match) && match.surrendered_by" class="surrender-line">{{ resultText(match) }}</p>
 
 						<div v-if="showChance(match)" class="chance-wrap">
 							<p v-if="isLive(match)" class="chance-label">Win chance</p>
@@ -114,7 +119,13 @@
 					<div class="drawer-shell" :class="{ 'is-open': openId === match.id }">
 					<div class="drawer-clip">
 					<div class="drawer" :inert="openId !== match.id">
-						<div v-if="match.golden_strike && isPlayed(match)" class="golden-banner">
+						<div v-if="isPlayed(match) && match.surrendered_by" class="golden-banner">
+							<div>
+								<strong>Surrender</strong>
+								<p>{{ resultText(match) }}</p>
+							</div>
+						</div>
+						<div v-else-if="match.golden_strike && isPlayed(match)" class="golden-banner">
 							<span class="queen" aria-hidden="true"></span>
 							<div>
 								<strong>Golden Strike</strong>
@@ -266,6 +277,7 @@ import { MatchCategory, MatchStatus, TossOutcome } from "@/utils/constants";
 import { playerName } from "@/utils/media";
 import { areas } from "@/utils/realtimeRules";
 import { useLive } from "@/utils/useLive";
+import { resultLine } from "@/utils/widgetScore";
 import EntityImage from "@/components/EntityImage.vue";
 
 const seasonStore = useSeasonStore();
@@ -483,20 +495,20 @@ const matchClass = (match) => ({
 });
 
 const resultText = (match) => {
-	if (!match.winner_team_id) return "The match finished level.";
-	const winner = teamName(match, match.winner_team_id);
-	if (match.golden_strike) return `${winner} took it on the Golden Strike.`;
-	if (match.net_points != null) return `${winner} won by ${match.net_points} coins.`;
-	return `${winner} won.`;
+	const line = resultLine(match);
+	if (!line) return "The match finished level.";
+	return /[.!?]$/.test(line) ? line : `${line}.`;
 };
 
 const centerMark = (match) => {
+	if (match.surrendered_by != null) return "Surrender";
 	if (!match.winner_team_id) return "TIE";
 	if (match.golden_strike) return "GS";
 	return match.net_points ?? "–";
 };
 
 const centerCaption = (match) => {
+	if (match.surrendered_by != null) return "";
 	if (!match.winner_team_id) return "level";
 	if (match.golden_strike) return "golden strike";
 	return "net coins";
@@ -897,6 +909,23 @@ html.dark .action.is-on {
 
 .score-caption.is-extra {
 	color: var(--cpl-gold-text);
+}
+
+.surrender-mark {
+	font-size: 13px;
+	font-weight: 800;
+	letter-spacing: 0.04em;
+	text-transform: uppercase;
+	color: var(--cpl-heading);
+}
+
+.surrender-line {
+	margin: 4px 8px 0;
+	text-align: center;
+	font-size: 14px;
+	font-weight: 700;
+	line-height: 1.4;
+	color: var(--cpl-heading);
 }
 
 .score-caption,

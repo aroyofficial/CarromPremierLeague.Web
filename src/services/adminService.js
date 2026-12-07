@@ -56,6 +56,7 @@ export const adminApi = {
 		update: (id, payload) => api.patch(`matches/${id}`, payload),
 		remove: (id) => api.delete(`matches/${id}`),
 		reset: (id) => api.post(`matches/${id}/reset`),
+		surrender: (id, teamId) => api.post(`matches/${id}/surrender`, { team_id: teamId }),
 		stats: (id) => api.get(`matches/${id}/stats`),
 		saveStats: (id, stats) => api.put(`matches/${id}/stats`, { stats }),
 	},

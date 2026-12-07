@@ -3,7 +3,7 @@
 		<div class="admin-page-head">
 			<div>
 				<h1>Rosters</h1>
-				<p>Each team has two places. Assigning a player who is already on a team moves them.</p>
+				<p>Each team has two places. Choose a player who is not on a team, and a team that still has a place.</p>
 			</div>
 			<div class="admin-toolbar">
 				<el-select v-model="seasonId" placeholder="Choose a season" style="width: 240px" @change="loadSeason">
@@ -26,27 +26,41 @@
 					class="mb-3"
 				/>
 				<div class="admin-toolbar">
-					<el-select v-model="assignForm.player_id" filterable placeholder="Player" style="width: 300px">
+					<el-select
+						v-model="assignForm.player_id"
+						class="assign-select"
+						popper-class="roster-pick-popper"
+						filterable
+						fit-input-width
+						placeholder="Player"
+					>
 						<template v-if="selectedPlayer" #label>
 							<span class="pick">
 								<EntityImage :src="selectedPlayer.avatar_url || ''" :name="playerName(selectedPlayer)" kind="player" class="pick-photo" />
-								<span>{{ playerLabel(selectedPlayer) }}</span>
+								<span>{{ playerName(selectedPlayer) }}</span>
 							</span>
 						</template>
 						<el-option
-							v-for="player in players"
+							v-for="player in openPlayers"
 							:key="player.id"
 							class="pick-option"
-							:label="playerLabel(player)"
+							:label="playerName(player)"
 							:value="player.id"
 						>
 							<span class="pick">
 								<EntityImage :src="player.avatar_url || ''" :name="playerName(player)" kind="player" class="pick-photo" />
-								<span>{{ playerLabel(player) }}</span>
+								<span>{{ playerName(player) }}</span>
 							</span>
 						</el-option>
 					</el-select>
-					<el-select v-model="assignForm.team_id" placeholder="Team" style="width: 280px">
+					<el-select
+						v-model="assignForm.team_id"
+						class="assign-select is-team"
+						popper-class="roster-pick-popper"
+						filterable
+						fit-input-width
+						placeholder="Team"
+					>
 						<template v-if="selectedTeam" #label>
 							<span class="pick">
 								<EntityImage :src="selectedTeam.logo_url || ''" :name="selectedTeam.team_name" kind="team" class="pick-photo" />
@@ -120,6 +134,7 @@ import { usePermissions } from "@/utils/permissions";
 import { areas } from "@/utils/realtimeRules";
 import { settlePageLoader } from "@/utils/common";
 import { useAdminLive } from "@/utils/useLive";
+import { teamsWithRoom, unassignedPlayers } from "@/utils/rosterAssign";
 
 const { Permission, can } = usePermissions();
 const canManage = computed(() => can(Permission.ROSTERS_MANAGE));
@@ -133,18 +148,11 @@ const loading = ref(false);
 const saving = ref(false);
 const assignForm = reactive({ player_id: null, team_id: null });
 
-const assignedTeam = computed(() => new Map(rosters.value.map((item) => [item.player_id, item.team_name])));
 const playerById = computed(() => new Map(players.value.map((player) => [player.id, player])));
 const selectedPlayer = computed(() => playerById.value.get(assignForm.player_id) || null);
 const selectedTeam = computed(() => seasonTeams.value.find((team) => team.team_id === assignForm.team_id) || null);
 
 const avatarFor = (member) => playerById.value.get(member.player_id)?.avatar_url || "";
-
-const playerLabel = (player) => {
-	const name = `${player.first_name} ${player.last_name}`;
-	const team = assignedTeam.value.get(player.id);
-	return team ? `${name} (currently ${team})` : name;
-};
 
 const rosterByTeam = computed(() => {
 	const groups = new Map(seasonTeams.value.map((team) => [team.team_id, { ...team, players: [] }]));
@@ -163,14 +171,14 @@ const slotsFor = (team) => {
 	return slots;
 };
 
-const teamHasRoom = (teamId, playerId) => {
-	const team = rosterByTeam.value.find((item) => item.team_id === teamId);
-	const members = team?.players || [];
-	if (members.length < TEAM_PLACES) return true;
-	return Boolean(playerId) && members.some((member) => member.player_id === playerId);
-};
+const openPlayers = computed(() => unassignedPlayers(players.value, rosters.value));
+const openTeams = computed(() => teamsWithRoom(seasonTeams.value, rosters.value));
 
-const openTeams = computed(() => seasonTeams.value.filter((team) => teamHasRoom(team.team_id, assignForm.player_id)));
+watch(openPlayers, (list) => {
+	if (assignForm.player_id && !list.some((player) => player.id === assignForm.player_id)) {
+		assignForm.player_id = null;
+	}
+});
 
 watch(
 	() => openTeams.value.map((team) => team.team_id).join(","),
@@ -272,11 +280,32 @@ onMounted(() =>
 	min-width: 0;
 }
 
-.pick {
-	display: inline-flex;
+.assign-select {
+	width: 300px;
 	max-width: 100%;
 
+	&.is-team {
+		width: 280px;
+	}
+}
+
+.assign-select {
+	:deep(.el-select__wrapper),
+	:deep(.el-select__selection),
+	:deep(.el-select__selected-item) {
+		min-width: 0;
+		overflow: hidden;
+	}
+}
+
+.pick {
+	display: flex;
+	min-width: 0;
+	max-width: 100%;
+	overflow: hidden;
+
 	span {
+		min-width: 0;
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
@@ -332,6 +361,37 @@ onMounted(() =>
 
 	.is-open {
 		color: var(--cpl-ink-600);
+	}
+}
+</style>
+
+<style lang="scss">
+.roster-pick-popper {
+	.el-select-dropdown__item {
+		overflow: hidden;
+	}
+
+	.pick {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		min-width: 0;
+		max-width: 100%;
+		overflow: hidden;
+	}
+
+	.pick span {
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	.pick-photo {
+		width: 28px;
+		height: 28px;
+		border-radius: 50%;
+		flex: 0 0 auto;
 	}
 }
 </style>

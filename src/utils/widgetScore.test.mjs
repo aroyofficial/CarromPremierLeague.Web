@@ -60,6 +60,39 @@ test("result line names the winner and the margin", () => {
 	assert.equal(resultLine({ status: 1, outcome: 3, team1, team2 }), "");
 });
 
+test("a surrender names the team that gave up and awards 2 points", () => {
+	assert.equal(
+		resultLine({ status: 3, outcome: 2, team1, team2, net_points: 0, surrendered_by: 1 }),
+		"Alpha surrendered. Beta is awarded 2 points.",
+	);
+	assert.equal(
+		resultLine({
+			status: 3,
+			outcome: 1,
+			team1,
+			team2,
+			net_points: 0,
+			golden_strike: true,
+			surrendered_by: team2.id,
+		}),
+		"Beta surrendered. Alpha is awarded 2 points.",
+	);
+	assert.equal(
+		resultLine({
+			status: 3,
+			winner_team_id: 2,
+			team1_id: 1,
+			team2_id: 2,
+			team1_name: "Alpha",
+			team2_name: "Beta",
+			net_points: 0,
+			surrendered_by: 1,
+		}),
+		"Alpha surrendered. Beta is awarded 2 points.",
+	);
+	assert.equal(resultLine({ status: 3, outcome: 2, team1, team2, net_points: 4 }), "Beta won by 4 coins");
+});
+
 test("a finished match awaits completion until concluded_at is set", () => {
 	assert.equal(awaitsCompletion({ status: 3, concluded_at: null }), true);
 	assert.equal(awaitsCompletion({ status: 3, concluded_at: "2026-11-21T12:00:00Z" }), false);

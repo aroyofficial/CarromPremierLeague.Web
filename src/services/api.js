@@ -1,5 +1,6 @@
 import axios from "axios";
 import { authToken } from "@/utils/authToken";
+import { bearerRejectionEndsSession } from "@/utils/sessionClock";
 
 export const apiBaseUrl =
 	globalThis.__CPL_API_BASE_URL__ || import.meta.env.VITE_API_BASE_URL;
@@ -23,22 +24,21 @@ api.interceptors.request.use(
 );
 
 api.interceptors.response.use(
-	(response) => response.data,
+	(response) => {
+		// A call the server accepted is activity. The session clock starts again from here.
+		if (authToken.get()) {
+			window.dispatchEvent(new CustomEvent("cpl:session-touched"));
+		}
+		return response.data;
+	},
 	(error) => {
 		console.error("API Error:", error.response?.data || error.message);
-		// A failed sign-in, a token refresh, or the other-device poll must not end a session that is still good.
+		// A wrong password, a public widget link, or the other device collecting a sign-in is not this session ending.
 		const path = String(error.config?.url || "");
-		const background =
-			path.includes("auth/login-request") ||
-			path.includes("auth/refresh") ||
-			path.includes("assistant/") ||
-			path.includes("realtime/") ||
-			path.includes("widgets/t/");
-		const failedLogin = /auth\/login\/?$/.test(path);
-		if (error.response?.status === 401 && authToken.get() && !background && !failedLogin) {
+		if (error.response?.status === 401 && authToken.get() && bearerRejectionEndsSession(path)) {
 			authToken.clear();
 			// The server's message tells an idle timeout apart from a token that simply ran out.
-			const message = error.response?.data?.message;
+			const message = error.response?.data?.message || error.response?.data?.detail;
 			window.dispatchEvent(new CustomEvent("cpl:session-expired", { detail: { message } }));
 		}
 		if (error.response?.status === 403 && authToken.get()) {

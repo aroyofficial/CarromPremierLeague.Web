@@ -1,4 +1,5 @@
 import { MatchCategory, MatchOutcome, MatchStatus, TossOutcome } from "./constants.js";
+import { broadcastFormatLabel } from "./queenRules.js";
 
 // Mirrors the scoring the public schedule uses, so a widget shows the same numbers as the site.
 export const COINS_PER_COLOR = 9;
@@ -83,13 +84,7 @@ export const matchLabel = (match) => {
 	return name === "League" ? `Match ${num}` : `${name} · Match ${num}`;
 };
 
-export const matchFormatLabel = (category, clock = {}) => {
-	const reg = Number(clock?.regulation_minutes || 15);
-	const extra = Number(clock?.extra_minutes || 5);
-	if (category === 7) return "Golden Strike · Sudden Death";
-	if (category === 1) return `${reg} min Regulation`;
-	return `${reg} min + ${extra} min Extra Time`;
-};
+export const matchFormatLabel = (category, clock = {}) => broadcastFormatLabel(category, clock);
 
 export const teamInitials = (name) => {
 	const cleaned = String(name || "").trim();
@@ -110,17 +105,77 @@ export const winnerTeam = (match) => {
 	return null;
 };
 
-export const resultLine = (match) => {
-	const winner = winnerTeam(match);
-	if (!winner) {
-		if (!isPlayed(match)) return "";
-		// A finished match with no winner is a tie; a knockout tie was not taken to a Golden Strike.
-		if (match.category === 1) return "Match tied";
-		return "Tied · no winner decided";
+const teamSide = (match, side) => {
+	const value = match?.[side];
+	const idKey = `${side}_id`;
+	const nameKey = `${side}_name`;
+	if (value && typeof value === "object") {
+		return { id: value.id ?? match?.[idKey] ?? null, name: String(value.name || match?.[nameKey] || "").trim() };
 	}
-	if (match.golden_strike) return `${winner.name} won via Golden Strike`;
-	if (match.net_points != null) return `${winner.name} won by ${match.net_points} coins`;
-	return `${winner.name} won`;
+	if (typeof value === "number") {
+		return { id: value, name: String(match?.[nameKey] || "").trim() };
+	}
+	return { id: match?.[idKey] ?? null, name: String(match?.[nameKey] || "").trim() };
+};
+
+const sameTeam = (left, right) => left != null && right != null && Number(left) === Number(right);
+
+const winningSide = (match) => {
+	if (match?.outcome === MatchOutcome.Team1Won) return teamSide(match, "team1");
+	if (match?.outcome === MatchOutcome.Team2Won) return teamSide(match, "team2");
+	const winnerId = match?.winner_team_id;
+	if (winnerId == null) return null;
+	const home = teamSide(match, "team1");
+	const away = teamSide(match, "team2");
+	if (sameTeam(home.id, winnerId)) return home;
+	if (sameTeam(away.id, winnerId)) return away;
+	return null;
+};
+
+// A surrender is stored as a win for the other team with 0 net coins. The caption must not read as a coin margin.
+const surrenderSentence = (match) => {
+	if (match?.surrendered_by == null) return "";
+	const home = teamSide(match, "team1");
+	const away = teamSide(match, "team2");
+	let giver = null;
+	let receiver = null;
+	if (sameTeam(home.id, match.surrendered_by)) {
+		giver = home;
+		receiver = away;
+	} else if (sameTeam(away.id, match.surrendered_by)) {
+		giver = away;
+		receiver = home;
+	} else {
+		receiver = winningSide(match);
+	}
+	const giverName = giver?.name || "One team";
+	const receiverName = receiver?.name || "The other team";
+	return `${giverName} surrendered. ${receiverName} is awarded 2 points.`;
+};
+
+export const resultLine = (match) => {
+	if (!match) return "";
+	const surrendered = surrenderSentence(match);
+	if (surrendered) return surrendered;
+	const side = winningSide(match);
+	const legacy = winnerTeam(match);
+	const winnerName = side?.name || (legacy && typeof legacy === "object" ? String(legacy.name || "").trim() : "");
+	if (!winnerName) {
+		const decided =
+			match.outcome === MatchOutcome.Team1Won ||
+			match.outcome === MatchOutcome.Team2Won ||
+			match.winner_team_id != null;
+		if (!decided) {
+			if (!isPlayed(match)) return "";
+			// A finished match with no winner is a tie; a knockout tie was not taken to a Golden Strike.
+			if (match.category === 1) return "Match tied";
+			return "Tied · no winner decided";
+		}
+	}
+	const name = winnerName || "Winner";
+	if (match.golden_strike) return `${name} won via Golden Strike`;
+	if (match.net_points != null) return `${name} won by ${match.net_points} coins`;
+	return `${name} won`;
 };
 
 export const tossWinnerSide = (match) => {

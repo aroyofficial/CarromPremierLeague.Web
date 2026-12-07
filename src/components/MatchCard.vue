@@ -110,7 +110,22 @@
 					<div
 						class="col d-flex flex-column gap-0 align-items-center justify-content-center"
 					>
-						<div class="mb-5 poppins-bold">{{ isGoldenStrikeCategory(match.category) ? "Golden Strike" : `Match ${match.order}` }}</div>
+						<div class="mb-4 text-center">
+							<div class="poppins-bold">{{ isGoldenStrikeCategory(match.category) ? "Golden Strike" : `Match ${match.order}` }}</div>
+							<p v-if="leagueQueenNote" class="small mb-0 mt-2 px-3">{{ leagueQueenNote }}</p>
+							<div v-if="showQueenScore" class="queen-score mt-3">
+								<div class="small mb-2">Who has the Queen?</div>
+								<el-radio-group v-model="queenTeamId" :disabled="!live" size="small">
+									<el-radio-button :value="0">Neither</el-radio-button>
+									<el-radio-button :value="match.team1">{{ teamLabel(match.team1) }}</el-radio-button>
+									<el-radio-button :value="match.team2">{{ teamLabel(match.team2) }}</el-radio-button>
+								</el-radio-group>
+								<label v-if="queenNeedsCover" class="d-flex align-items-center justify-content-center gap-2 mt-2 mb-0 small">
+									<el-switch v-model="queenCovered" :disabled="!live || !queenTeamId" />
+									Covered
+								</label>
+							</div>
+						</div>
 						<template v-if="!isGoldenStrikeCategory(match.category)">
 							<div id="stopwatch-head-btn" class="d-flex">
 								<div
@@ -288,6 +303,14 @@
 				</div>
 			</div>
 			<template #footer>
+				<div v-if="canSurrender()" class="dialog-footer">
+					<el-button type="danger" plain @click="surrenderTeam(match.team1)">
+						Surrender {{ teamLabel(match.team1) || "team 1" }}
+					</el-button>
+					<el-button type="danger" plain @click="surrenderTeam(match.team2)">
+						Surrender {{ teamLabel(match.team2) || "team 2" }}
+					</el-button>
+				</div>
 				<div
 					v-if="showMatchManager"
 					class="dialog-footer"
@@ -561,9 +584,11 @@ import {
 } from "../utils/common";
 import { ElMessageBox } from "element-plus";
 import { notify } from "@/utils/notify";
+import { resultLine } from "@/utils/widgetScore";
 import { matchService } from "@/services/matchService";
 import { startBlockedUntilScheduledDay } from "@/utils/scheduledStart";
 import { useSettingsStore } from "@/store/settingsStore";
+import { applyQueenCoin, countedQueenTeam, leagueQueenSentence, queenCoverRequired, queenInLeague } from "@/utils/queenRules";
 import { playerName } from "@/utils/media";
 import EntityImage from "@/components/EntityImage.vue";
 import AddToCalendarMenu from "@/components/AddToCalendarMenu.vue";
@@ -745,6 +770,58 @@ const isKnockoutCategory = (category) =>
 
 const isGoldenStrikeCategory = (category) => category === categoryId("Golden Strike");
 
+const leagueQueenNote = computed(() =>
+	isLeagueCategory(props.match.category) && queenInLeague(settingsStore) ? leagueQueenSentence(settingsStore) : "",
+);
+
+const queenTeamId = ref(0);
+const queenCovered = ref(false);
+const showQueenScore = computed(() => isLeagueCategory(props.match.category) && queenInLeague(settingsStore));
+const queenNeedsCover = computed(() => queenCoverRequired(settingsStore));
+const queenStorageKey = (matchId) => `cpl_match_queen_${matchId}`;
+
+const readStoredQueen = (matchId) => {
+	if (!matchId) return { teamId: 0, covered: false };
+	try {
+		const parsed = JSON.parse(sessionStorage.getItem(queenStorageKey(matchId)) || "null");
+		const teamId = Number(parsed?.teamId);
+		const known = teamId === props.match.team1 || teamId === props.match.team2;
+		return { teamId: known ? teamId : 0, covered: Boolean(parsed?.covered) && known };
+	} catch {
+		return { teamId: 0, covered: false };
+	}
+};
+
+const writeStoredQueen = () => {
+	if (!props.match?.id || !showQueenScore.value) return;
+	try {
+		sessionStorage.setItem(
+			queenStorageKey(props.match.id),
+			JSON.stringify({ teamId: queenTeamId.value || 0, covered: Boolean(queenCovered.value) }),
+		);
+	} catch {
+		// Private browsing can refuse sessionStorage. The choice still applies until the page reloads.
+	}
+};
+
+watch(
+	() => [props.match?.id, props.match?.team1, props.match?.team2, showQueenScore.value],
+	() => {
+		const stored = readStoredQueen(props.match?.id);
+		queenTeamId.value = stored.teamId;
+		queenCovered.value = stored.covered;
+	},
+	{ immediate: true },
+);
+
+watch([queenTeamId, queenCovered], () => {
+	if (!queenTeamId.value && queenCovered.value) {
+		queenCovered.value = false;
+		return;
+	}
+	writeStoredQueen();
+});
+
 const getCategoryLabel = () =>
 	MatchCategory.find((category) => category.id === props.match.category)?.name || "Match";
 
@@ -807,11 +884,29 @@ const getInvalidCoinCount = () => {
 	return null;
 };
 
-const getTeamNetPoints = () => {
+const colourNetPoints = () => {
 	const rows = limitRows();
 	return {
 		team1NetPoints: teamScore(rows, props.match.team1),
 		team2NetPoints: teamScore(rows, props.match.team2),
+	};
+};
+
+const activeQueenTeam = () =>
+	countedQueenTeam(settingsStore, props.match.category, queenTeamId.value, queenCovered.value);
+
+const getTeamNetPoints = () => {
+	const colours = colourNetPoints();
+	const scored = applyQueenCoin(
+		colours.team1NetPoints,
+		colours.team2NetPoints,
+		props.match.team1,
+		props.match.team2,
+		activeQueenTeam(),
+	);
+	return {
+		team1NetPoints: scored.team1,
+		team2NetPoints: scored.team2,
 	};
 };
 
@@ -823,7 +918,7 @@ const canFinishMatch = computed(() => {
 });
 
 const getInvalidTeamNetPoints = () => {
-	const { team1NetPoints, team2NetPoints } = getTeamNetPoints();
+	const { team1NetPoints, team2NetPoints } = colourNetPoints();
 	if (team1NetPoints > COINS_PER_COLOR) {
 		return {
 			teamName: getTeam(props.match.team1)?.name || "Team 1",
@@ -929,11 +1024,15 @@ const finishSummary = computed(() => {
 		return `${getTeam(result.winnerTeamId)?.name || "The selected team"} won on the Golden Strike. Saving will record that winner.`;
 	}
 	if (result.draw) {
+		if (showQueenScore.value && queenTeamId.value && !activeQueenTeam()) {
+			return "The coins are level. The Queen is not covered, so it does not count, and this match will be recorded as a tie.";
+		}
 		return isKnockoutCategory(props.match.category)
 			? "The scorecard is level, so this match will be recorded as a tie with no winner. The bracket will not move on from it."
 			: "The scorecard is level, so this match will be recorded as a tie.";
 	}
-	return `${getTeam(result.winnerTeamId)?.name || "The leading team"} won by ${result.netPoints}. Saving calculates and records this winner.`;
+	const queen = activeQueenTeam() ? " The Queen is included in that margin." : "";
+	return `${getTeam(result.winnerTeamId)?.name || "The leading team"} won by ${result.netPoints}.${queen} Saving calculates and records this winner.`;
 });
 
 const getMatchStatsPayload = () => {
@@ -972,6 +1071,7 @@ const syncMatchCardFromApi = (updatedMatch) => {
 	props.match.extra_started_at = updatedMatch.extra_started_at;
 	props.match.ready_at = updatedMatch.ready_at;
 	props.match.completed_at = updatedMatch.completed_at;
+	if ("surrendered_by" in updatedMatch) props.match.surrendered_by = updatedMatch.surrendered_by;
 };
 
 const apiMessage = (error, fallback) => error?.message || error?.detail || fallback;
@@ -1287,40 +1387,10 @@ const getStatusText = () => {
 			return `${dayjs(props.match.scheduled_date).format("ddd MMM DD YYYY")}`;
 		case 2:
 			return `Ongoing`;
-		case 3:
-			let winnerTeamId = null;
-			if (props.match.golden_strike) {
-				// no-op; winner decided via golden strike
-			}
-			switch (props.match.outcome) {
-				case MatchOutcome.Team1Won:
-					winnerTeamId = props.match.team1;
-					break;
-				case MatchOutcome.Team2Won:
-					winnerTeamId = props.match.team2;
-					break;
-			}
-			if (!winnerTeamId) {
-				if (props.match.outcome === MatchOutcome.NotDecided) {
-					if (isKnockoutCategory(props.match.category)) {
-						return "Tied — no winner";
-					}
-					if (isLeagueCategory(props.match.category)) {
-						return "Match tied";
-					}
-				}
-				return "Result pending";
-			}
-			const winnerTeam = getTeam(winnerTeamId);
-			if (!winnerTeam) {
-				return "Result pending";
-			}
-			const winningFactor = props.match.golden_strike
-				? "Golden Strike"
-				: props.match.net_points != null
-					? `${props.match.net_points} pts`
-					: "result";
-			return `${winnerTeam.name} won by ${winningFactor}`;
+		case 3: {
+			const line = resultLine(resultMatch());
+			return line || "Result pending";
+		}
 		default:
 			return "Status unavailable";
 	}
@@ -1674,6 +1744,48 @@ const loadScorecard = async () => {
 		await nextTick();
 	} finally {
 		scorecardLoading.value = false;
+	}
+};
+
+const resultMatch = () => ({
+	...props.match,
+	team1: getTeam(props.match.team1) || { id: props.match.team1, name: teamLabel(props.match.team1) || "Team 1" },
+	team2: getTeam(props.match.team2) || { id: props.match.team2, name: teamLabel(props.match.team2) || "Team 2" },
+});
+
+const canSurrender = () =>
+	authStore.can(Permission.MATCHES_UPDATE) &&
+	Boolean(props.match.team1) &&
+	Boolean(props.match.team2) &&
+	props.match.status !== statusId("Played");
+
+const surrenderTeam = async (teamId) => {
+	const otherId = teamId === props.match.team1 ? props.match.team2 : props.match.team1;
+	const giverName = getTeam(teamId)?.name || teamLabel(teamId) || "This team";
+	const otherName = getTeam(otherId)?.name || teamLabel(otherId) || "The other team";
+	try {
+		await ElMessageBox.confirm(
+			`${giverName} surrenders. The match will not be played and ${otherName} receives 2 points.`,
+			"Record a surrender?",
+			{ confirmButtonText: "Surrender", cancelButtonText: "Cancel", type: "warning" },
+		);
+	} catch {
+		return;
+	}
+	startLoader("Recording the surrender...");
+	try {
+		const updated = await matchQueue(props.match.id).enqueue(() =>
+			matchStore.surrenderMatch(props.match.id, teamId),
+		);
+		syncMatchCardFromApi(updated);
+		await matchStore.fetchMatches(props.match.season_id);
+		showMatchManagementDialog.value = false;
+		notify.success(`${giverName} surrendered. ${otherName} is awarded 2 points.`);
+	} catch (error) {
+		console.error("Failed to record the surrender", error);
+		notify.error(apiMessage(error, "The surrender could not be saved."));
+	} finally {
+		pauseLoader();
 	}
 };
 

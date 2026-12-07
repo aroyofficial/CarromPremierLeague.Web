@@ -29,6 +29,7 @@
 
 <script setup>
 import { computed } from "vue";
+import { resultLine } from "@/utils/widgetScore";
 import BroadcastPicture from "./BroadcastPicture.vue";
 
 const props = defineProps({
@@ -41,10 +42,25 @@ const seasonName = computed(() => props.snapshot?.season?.name || "Season");
 // "Beat Dum Dum Diamonds by 4 coins", taken from the Final's own slot.
 const subline = computed(() => {
 	const final = (props.snapshot?.knockout?.slots || []).find((slot) => slot.key === "final");
+	const sides = (final?.sides || []).map((side) => side.team).filter(Boolean);
+	const surrenderedBy = final?.surrendered_by ?? final?.match?.surrendered_by;
+	if (surrenderedBy != null) {
+		const line = resultLine({
+			status: final.status ?? 3,
+			outcome: final.outcome,
+			net_points: final.net_points,
+			golden_strike: final.golden_strike,
+			surrendered_by: surrenderedBy,
+			category: 2,
+			team1: sides[0],
+			team2: sides[1],
+		});
+		if (line) return line;
+	}
 	const winnerId = champion.value.id;
-	const loser = (final?.sides || []).map((side) => side.team).find((team) => team && team.id !== winnerId);
+	const loser = sides.find((team) => team && team.id !== winnerId);
 	if (!loser) return "Winners of the Final";
-	const margin = final.net_points != null ? ` by ${final.net_points} coins` : "";
+	const margin = final?.net_points != null ? ` by ${final.net_points} coins` : "";
 	return `Beat ${loser.name} in the Final${margin}`;
 });
 </script>
