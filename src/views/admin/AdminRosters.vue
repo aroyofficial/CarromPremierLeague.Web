@@ -3,7 +3,7 @@
 		<div class="admin-page-head">
 			<div>
 				<h1>Rosters</h1>
-				<p>Each team has two places. Choose a player who is not on a team, and a team that still has a place.</p>
+				<p>Each team needs at least two players and can carry more. Choose a player who is not on a team. The two who play a match are confirmed before that match starts.</p>
 			</div>
 			<div class="admin-toolbar">
 				<el-select v-model="seasonId" placeholder="Choose a season" style="width: 240px" @change="loadSeason">
@@ -163,11 +163,11 @@ const rosterByTeam = computed(() => {
 	return [...groups.values()];
 });
 
-const TEAM_PLACES = 2;
+const MIN_TEAM_PLAYERS = 2;
 
 const slotsFor = (team) => {
 	const slots = [...team.players];
-	while (slots.length < TEAM_PLACES) slots.push(null);
+	while (slots.length < MIN_TEAM_PLAYERS) slots.push(null);
 	return slots;
 };
 

@@ -3,7 +3,7 @@ const IN_PROGRESS = 2;
 const PLAYED = 3;
 const LEAGUE = 1;
 const MIN_SEASON_TEAMS = 4;
-const TEAM_PLACES = 2;
+const MIN_TEAM_PLAYERS = 2;
 
 const day = (value) => String(value || "").slice(0, 10);
 
@@ -77,13 +77,13 @@ export const overviewTasks = ({ season, phase, seasonTeams, rosters, matches, dr
 	if (season && can.rosters && teams.length) {
 		const counts = new Map(teams.map((team) => [team.team_id, 0]));
 		(rosters || []).forEach((item) => counts.set(item.team_id, (counts.get(item.team_id) || 0) + 1));
-		const short = [...counts.values()].filter((count) => count < TEAM_PLACES).length;
+		const short = [...counts.values()].filter((count) => count < MIN_TEAM_PLAYERS).length;
 		if (short) {
 			tasks.push({
 				id: "roster-places",
 				tone: "warning",
 				title: `${plural(short, "team")} ${short === 1 ? "has" : "have"} open player places`,
-				detail: `Each team plays with ${TEAM_PLACES} players.`,
+				detail: `Each team needs at least ${MIN_TEAM_PLAYERS} players to field a match; more can be carried.`,
 				to: "admin-rosters",
 				action: "Open rosters",
 			});

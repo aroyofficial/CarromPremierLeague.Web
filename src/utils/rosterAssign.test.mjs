@@ -24,6 +24,6 @@ test("assignment offers only players who are not already on a team", () => {
 	assert.deepEqual(unassignedPlayers(players, rosters).map((player) => player.id), [2, 3]);
 });
 
-test("assignment offers only teams with fewer than two players", () => {
-	assert.deepEqual(teamsWithRoom(teams, rosters).map((team) => team.team_id), [11, 12]);
+test("assignment offers every team, however many players it already has", () => {
+	assert.deepEqual(teamsWithRoom(teams, rosters).map((team) => team.team_id), [10, 11, 12]);
 });

@@ -36,4 +36,12 @@ export const matchService = {
 	async getStats(matchId) {
 		return await api.get(`matches/${matchId}/stats`);
 	},
+
+	async getLineup(matchId) {
+		return await api.get(`matches/${matchId}/lineup`);
+	},
+
+	async saveLineup(matchId, teams) {
+		return await api.put(`matches/${matchId}/lineup`, { teams });
+	},
 };

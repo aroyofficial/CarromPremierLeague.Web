@@ -1,14 +1,12 @@
-export const TEAM_PLACES = 2;
+export const PLAYERS_PER_MATCH = 2;
 
 export function unassignedPlayers(players, rosters) {
 	const taken = new Set((rosters || []).map((row) => row.player_id));
 	return (players || []).filter((player) => player && !taken.has(player.id));
 }
 
-export function teamsWithRoom(teams, rosters, places = TEAM_PLACES) {
-	const counts = new Map();
-	for (const row of rosters || []) {
-		counts.set(row.team_id, (counts.get(row.team_id) || 0) + 1);
-	}
-	return (teams || []).filter((team) => (counts.get(team.team_id) || 0) < places);
+// A season roster has no upper limit: every season team can take another
+// player. The two who actually play a match are picked before that match.
+export function teamsWithRoom(teams) {
+	return [...(teams || [])];
 }

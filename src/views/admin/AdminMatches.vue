@@ -504,10 +504,21 @@ const bothColoursCleared = (rows) => {
 
 const loadMetricRows = async (match) => {
 	const { ok, result } = await runAction(() =>
-		Promise.all([adminApi.rosters.season(match.season_id), adminApi.matches.stats(match.id)]),
+		Promise.all([
+			adminApi.rosters.season(match.season_id),
+			adminApi.matches.stats(match.id),
+			adminApi.matches.lineup(match.id).catch(() => null),
+		]),
 	);
 	if (!ok) return null;
 	seasonRoster.value = unwrap(result[0])?.rosters || [];
+	const lineup = unwrap(result[2]);
+	if (lineup?.teams?.length) {
+		const playing = new Set(lineup.teams.flatMap((team) => team.player_ids || []));
+		if (playing.size) {
+			seasonRoster.value = seasonRoster.value.filter((item) => playing.has(item.player_id));
+		}
+	}
 	return metricRows(match, seasonRoster.value, unwrap(result[1]) || []);
 };
 

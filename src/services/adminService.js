@@ -59,6 +59,7 @@ export const adminApi = {
 		surrender: (id, teamId) => api.post(`matches/${id}/surrender`, { team_id: teamId }),
 		stats: (id) => api.get(`matches/${id}/stats`),
 		saveStats: (id, stats) => api.put(`matches/${id}/stats`, { stats }),
+		lineup: (id) => api.get(`matches/${id}/lineup`),
 	},
 	rosters: {
 		season: (seasonId) => api.get(`rosters/season/${seasonId}`),

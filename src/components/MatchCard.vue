@@ -481,6 +481,13 @@
 				<el-button type="primary" @click="confirmFinish()">Confirm</el-button>
 			</template>
 		</el-dialog>
+		<MatchLineupDialog
+			v-model="lineupDialogOpen"
+			:choices="lineupChoicesState"
+			:saving="lineupSaving"
+			@confirm="onLineupConfirm"
+			@cancel="onLineupCancel"
+		/>
 		<el-dialog
 			v-model="showTossDialog"
 			:close-on-click-modal="false"
@@ -591,6 +598,8 @@ import { useSettingsStore } from "@/store/settingsStore";
 import { applyQueenCoin, countedQueenTeam, leagueQueenSentence, queenCoverRequired, queenInLeague } from "@/utils/queenRules";
 import { playerName } from "@/utils/media";
 import EntityImage from "@/components/EntityImage.vue";
+import MatchLineupDialog from "@/components/MatchLineupDialog.vue";
+import { lineupChoices, lineupPayload, needsLineupConfirmation, playingPlayers } from "@/utils/matchLineup";
 import AddToCalendarMenu from "@/components/AddToCalendarMenu.vue";
 import { COINS_PER_COLOR, bothTeamsReachedNine, coinBounds, colourOverflow, eitherTeamReachedNine, fineCoins as fineCoinCount, teamScore } from "@/utils/coinLimits";
 import { matchQueue } from "@/utils/requestQueue";
@@ -689,6 +698,78 @@ const createInitialScorecard = () => ({
 
 const scorecard = ref(createInitialScorecard());
 
+const savedLineup = ref(null);
+const lineupDialogOpen = ref(false);
+const lineupChoicesState = ref([]);
+const lineupSaving = ref(false);
+let lineupResolver = null;
+
+const fetchLineup = async () => {
+	if (!props.match?.id) return null;
+	try {
+		const response = await matchService.getLineup(props.match.id);
+		savedLineup.value = response.data || null;
+	} catch (error) {
+		// A match played before lineups existed simply has none.
+		savedLineup.value = null;
+	}
+	return savedLineup.value;
+};
+
+const lineupTeams = () =>
+	[props.match.team1, props.match.team2]
+		.filter(Boolean)
+		.map((teamId) => {
+			const details = teamDetails.value?.find((td) => td.team_id === teamId);
+			return {
+				team_id: teamId,
+				team_name: teamLabel(teamId),
+				players: details?.players || [],
+			};
+		});
+
+// Before a match starts, a team carrying more than two players must confirm
+// which two play. Resolves true when the start may continue.
+const ensureLineupConfirmed = async () => {
+	// A Golden Strike match is decided by picking a winner, with no scorecard
+	// players, so there is no playing two to confirm.
+	if (isGoldenStrikeCategory(props.match.category)) return true;
+	await fetchLineup();
+	const choices = lineupChoices(lineupTeams(), savedLineup.value);
+	if (!needsLineupConfirmation(choices)) return true;
+	lineupChoicesState.value = choices;
+	lineupDialogOpen.value = true;
+	return new Promise((resolve) => {
+		lineupResolver = resolve;
+	});
+};
+
+const settleLineupDialog = (proceed) => {
+	const resolve = lineupResolver;
+	lineupResolver = null;
+	resolve?.(proceed);
+};
+
+const onLineupConfirm = async (choices) => {
+	lineupSaving.value = true;
+	try {
+		const response = await matchService.saveLineup(props.match.id, lineupPayload(choices));
+		savedLineup.value = response.data || null;
+		lineupDialogOpen.value = false;
+		settleLineupDialog(true);
+	} catch (error) {
+		console.error("Failed to confirm the playing players", error);
+		notify.error(apiMessage(error, "The playing players could not be confirmed."));
+	} finally {
+		lineupSaving.value = false;
+	}
+};
+
+const onLineupCancel = () => {
+	lineupDialogOpen.value = false;
+	settleLineupDialog(false);
+};
+
 watch(showMatchManager, (open) => {
 	document.querySelector("span.el-dialog__title")?.classList.toggle("ms-4");
 	stopClockTick();
@@ -712,6 +793,9 @@ const clearMatchTimeouts = () => {
 
 const resetMatchModalState = () => {
 	clearMatchTimeouts();
+	if (lineupDialogOpen.value) settleLineupDialog(false);
+	lineupDialogOpen.value = false;
+	savedLineup.value = null;
 	showMatchManager.value = false;
 	showTossDialog.value = false;
 	showRegulationDecisionDialog.value = false;
@@ -1454,6 +1538,7 @@ watch(showTossDialog, (open) => {
 
 const scaleDialog = async () => {
 	if (blockMatchManagement()) return;
+	if (!(await ensureLineupConfirmed())) return;
 	if (matchObject.value.toss_outcome == null && tossDecided(props.match.toss_outcome)) {
 		matchObject.value.toss_outcome = props.match.toss_outcome;
 	}
@@ -1490,7 +1575,10 @@ const emptyHeadToHead = () => ({
 const openMatchManagementDialog = async (options = {}) => {
 	startLoader();
 	try {
-		await statsStore.fetchHeadToHead(props.match.team1, props.match.team2);
+		await Promise.all([
+			statsStore.fetchHeadToHead(props.match.team1, props.match.team2),
+			fetchLineup(),
+		]);
 		const key =
 			props.match.team1 < props.match.team2
 				? `${props.match.team1}-${props.match.team2}`
@@ -1611,7 +1699,9 @@ const showStartBtn = () => {
 };
 
 const getTeamMembers = (teamId) => {
-	return teamDetails.value?.find((td) => td.team_id === teamId)?.players || [];
+	const details = teamDetails.value?.find((td) => td.team_id === teamId);
+	if (!details) return [];
+	return playingPlayers(details, savedLineup.value);
 };
 
 const syncScorecardSide = (side, teamId) => {
@@ -1707,6 +1797,7 @@ const resumeLiveMatch = async () => {
 	try {
 		const response = await matchService.getById(props.match.id);
 		syncMatchCardFromApi(response.data);
+		await fetchLineup();
 		showMatchManager.value = true;
 		lock.value = true;
 		matchStarted.value = true;
@@ -1849,6 +1940,7 @@ const requestReset = async () => {
 const editScores = async () => {
 	startLoader("Loading scorecard...");
 	try {
+		await fetchLineup();
 		editingResult.value = true;
 		showMatchManager.value = true;
 		lock.value = true;
