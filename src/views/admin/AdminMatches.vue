@@ -117,6 +117,14 @@
 		</div>
 
 		<el-dialog v-model="dialogOpen" :title="editingMatch ? `Edit match #${editingMatch.order}` : 'New match'" width="min(1080px, 96vw)" class="cpl-dialog-fixed">
+			<el-alert
+				v-if="!teamOptions.length"
+				type="warning"
+				:closable="false"
+				show-icon
+				title="This season has no teams yet. Add teams from the Seasons page first."
+				class="mb-3"
+			/>
 			<el-form novalidate ref="formRef" :model="form" :rules="rules" label-position="top" class="admin-form-grid" @submit.prevent>
 				<el-form-item label="Team 1" prop="team1">
 					<el-select v-model="form.team1" clearable placeholder="Team 1" :disabled="playedLocked">
@@ -226,6 +234,7 @@ import { useAdminLive } from "@/utils/useLive";
 import { awaitsCompletion, isConcluded, isReady, MATCH_STAGE_META, matchStage, resultLine } from "@/utils/widgetScore";
 import { useSettingsStore } from "@/store/settingsStore";
 import { knockoutFormatLabel, leagueFormatLabel, matchCreateRule } from "@/utils/queenRules";
+import { resolveSeasonTeams } from "@/utils/seasonTeams";
 
 const { Permission, can, canAny, canAll } = usePermissions();
 const { box: tableBox, height: tableHeight } = useFillHeight();
@@ -316,11 +325,7 @@ const matchFormat = (category) => {
 	if (category === 7) return "Winner selection";
 	return knockoutFormatLabel(settingsStore);
 };
-const teamOptions = computed(() => {
-	const ids = new Set(seasonTeams.value.map((team) => team.team_id));
-	const preferred = teams.value.filter((team) => ids.has(team.id));
-	return preferred.length ? preferred : teams.value;
-});
+const teamOptions = computed(() => resolveSeasonTeams(seasonTeams.value, teams.value));
 
 const filteredMatches = computed(() =>
 	statusFilter.value ? matches.value.filter((match) => match.status === statusFilter.value) : matches.value,

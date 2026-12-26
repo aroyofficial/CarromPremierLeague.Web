@@ -362,6 +362,13 @@ const addTeam = async () => {
 	teamsSaving.value = false;
 	if (ok) {
 		seasonTeams.value = unwrap(result) || [];
+		if (teamsSeason.value) {
+			const current = seasonFacts.value[teamsSeason.value.id] || { teams: 0, matches: 0 };
+			seasonFacts.value = {
+				...seasonFacts.value,
+				[teamsSeason.value.id]: { ...current, teams: seasonTeams.value.length },
+			};
+		}
 		teamToAdd.value = null;
 	}
 };

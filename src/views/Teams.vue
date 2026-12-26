@@ -100,7 +100,7 @@
 						</div>
 					</div>
 				</div>
-				<div v-else-if="!loading" class="empty-state">No teams found.</div>
+				<div v-else-if="!loading" class="empty-state">No teams are assigned to this season yet.</div>
 			</div>
 		</div>
 
@@ -368,23 +368,7 @@ const rosterByTeamId = computed(() => {
 
 const teams = computed(() => resolveSeasonTeams(seasonTeams.value, teamStore.teams));
 
-const seasonParticipantTeams = computed(() => {
-	const ids = new Set();
-	for (const row of seasonStandings.value || []) {
-		if (row?.team_id) ids.add(Number(row.team_id));
-	}
-	for (const r of seasonRosters.value || []) {
-		if (r?.team_id) ids.add(Number(r.team_id));
-	}
-	for (const m of seasonMatches.value || []) {
-		const t1 = Number(m?.team1_id ?? m?.team1);
-		const t2 = Number(m?.team2_id ?? m?.team2);
-		if (t1 > 0) ids.add(t1);
-		if (t2 > 0) ids.add(t2);
-	}
-	if (ids.size === 0) return teams.value;
-	return teams.value.filter((t) => ids.has(Number(t.id)));
-});
+const seasonParticipantTeams = computed(() => teams.value);
 
 const selectedSeasonObj = computed(() =>
 	(seasons.value || []).find((s) => s.id === selectedSeason.value) || null,
@@ -460,6 +444,7 @@ const getChampionSeasons = (teamId) => championSeasonsByTeamId.value.get(teamId)
 const fetchRosterForSeason = async (options) => {
 	const quiet = Boolean(options && options.quiet);
 	if (!selectedSeason.value) {
+		seasonTeams.value = [];
 		seasonRosters.value = [];
 		seasonStandings.value = [];
 		seasonMatches.value = [];
@@ -467,11 +452,13 @@ const fetchRosterForSeason = async (options) => {
 		return;
 	}
 
+	const requestId = ++rosterRequest;
 	if (!quiet) loading.value = true;
 	const seasonId = selectedSeason.value;
 	try {
 		seasonStore.setSeason(seasonId);
-		const [rosterRes, tableRes, scheduleRes, playerStatsRes] = await Promise.allSettled([
+		const [teamsRes, rosterRes, tableRes, scheduleRes, playerStatsRes] = await Promise.allSettled([
+			seasonService.getTeams(seasonId),
 			quiet || !rosterStore.teams.has(seasonId)
 				? rosterStore.fetchTeamDetails(seasonId)
 				: Promise.resolve(),
@@ -479,6 +466,13 @@ const fetchRosterForSeason = async (options) => {
 			seasonService.getSchedule(seasonId),
 			statsService.getSeasonPlayerStats(seasonId),
 		]);
+		if (requestId !== rosterRequest) return;
+
+		if (teamsRes.status === "fulfilled") {
+			seasonTeams.value = teamsRes.value?.data || [];
+		} else if (!quiet) {
+			seasonTeams.value = [];
+		}
 
 		if (rosterRes.status === "fulfilled") {
 			seasonRosters.value = rosterStore.teams.get(seasonId) || [];
@@ -508,14 +502,15 @@ const fetchRosterForSeason = async (options) => {
 		}
 	} catch (error) {
 		console.error("Failed to fetch team rosters and knockout context", error);
-		if (!quiet) {
+		if (!quiet && requestId === rosterRequest) {
+			seasonTeams.value = [];
 			seasonRosters.value = [];
 			seasonStandings.value = [];
 			seasonMatches.value = [];
 			seasonPlayerStats.value = [];
 		}
 	} finally {
-		if (!quiet) loading.value = false;
+		if (!quiet && requestId === rosterRequest) loading.value = false;
 	}
 };
 

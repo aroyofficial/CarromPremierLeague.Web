@@ -242,7 +242,7 @@
 </template>
 
 <script setup>
-import { ref, onMounted, watch } from "vue";
+import { ref, computed, onMounted, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { notify } from "@/utils/notify";
 import { correctedQuery, matchingId } from "@/utils/queryState";
@@ -250,6 +250,8 @@ import { useSeasonStore } from "@/store/seasonStore";
 import { useTeamStore } from "@/store/teamStore";
 import { useMatchStore } from "@/store/matchStore";
 import { useRosterStore } from "@/store/rosterStore";
+import { seasonService } from "@/services/seasonService";
+import { resolveSeasonTeams } from "@/utils/seasonTeams";
 import { Plus } from "@element-plus/icons-vue";
 import { MatchCategory, MatchOutcome, MatchStatus } from "../utils/constants";
 import { isSeasonOpen } from "@/utils/season";
@@ -268,7 +270,8 @@ const teamStore = useTeamStore();
 const matchStore = useMatchStore();
 const rosterStore = useRosterStore();
 const seasons = ref([]);
-const teams = ref([]);
+const seasonTeams = ref([]);
+const teams = computed(() => resolveSeasonTeams(seasonTeams.value, teamStore.teams));
 const showScheduleMatchDialog = ref(false);
 const matchCategories = Object.values(MatchCategory);
 const matchStatuses = Object.values(MatchStatus);
@@ -340,14 +343,21 @@ watch(
 const fetchMatches = async (options) => {
 	const quiet = Boolean(options && options.quiet);
 	const season = fixtureFilter.value.season;
-	if (!season) return;
+	if (!season) {
+		seasonTeams.value = [];
+		return;
+	}
 	if (!quiet) startLoader();
 	try {
-		await matchStore.fetchMatches(season);
-		if (quiet || !rosterStore.teams.has(season)) {
-			await rosterStore.fetchTeamDetails(season);
-		}
+		const [, teamsRes] = await Promise.all([
+			matchStore.fetchMatches(season),
+			seasonService.getTeams(season),
+			quiet || !rosterStore.teams.has(season)
+				? rosterStore.fetchTeamDetails(season)
+				: Promise.resolve(),
+		]);
 		if (season !== fixtureFilter.value.season) return;
+		seasonTeams.value = teamsRes?.data || [];
 		teamDetails.value = rosterStore.teams.get(season);
 		matches.value = matchStore.matches;
 	} catch (error) {
@@ -366,12 +376,11 @@ watch(
 		seasons.value = next;
 	},
 );
-watch(
-	() => teamStore.teams,
-	(next) => {
-		teams.value = next;
-	},
-);
+watch(teams, (next) => {
+	if (fixtureFilter.value.team && !next.some((team) => team.id === fixtureFilter.value.team)) {
+		fixtureFilter.value.team = null;
+	}
+});
 
 const disabledDate = (time) => {
 	const oneDay = 24 * 60 * 60 * 1000;
@@ -472,7 +481,6 @@ const scheduleMatch = async () => {
 
 onMounted(async () => {
 	seasons.value = seasonStore.visibleSeasons;
-	teams.value = teamStore.teams;
 	const known = seasons.value.map((season) => season.id);
 	const requestedSeason = seasonStore.seasons.length ? matchingId(route.query.season, known) : null;
 	fixtureFilter.value.season = seasonStore.seasons.length

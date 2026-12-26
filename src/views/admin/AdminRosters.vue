@@ -32,6 +32,7 @@
 						popper-class="roster-pick-popper"
 						filterable
 						fit-input-width
+						:disabled="!seasonTeams.length"
 						placeholder="Player"
 					>
 						<template v-if="selectedPlayer" #label>
@@ -59,6 +60,7 @@
 						popper-class="roster-pick-popper"
 						filterable
 						fit-input-width
+						:disabled="!seasonTeams.length"
 						placeholder="Team"
 					>
 						<template v-if="selectedTeam" #label>
@@ -154,10 +156,15 @@ const selectedTeam = computed(() => seasonTeams.value.find((team) => team.team_i
 
 const avatarFor = (member) => playerById.value.get(member.player_id)?.avatar_url || "";
 
+const seasonTeamIds = computed(() => new Set(seasonTeams.value.map((team) => team.team_id)));
+
+const activeSeasonRosters = computed(() =>
+	rosters.value.filter((item) => seasonTeamIds.value.has(item.team_id)),
+);
+
 const rosterByTeam = computed(() => {
 	const groups = new Map(seasonTeams.value.map((team) => [team.team_id, { ...team, players: [] }]));
-	rosters.value.forEach((item) => {
-		if (!groups.has(item.team_id)) groups.set(item.team_id, { team_id: item.team_id, team_name: item.team_name, players: [] });
+	activeSeasonRosters.value.forEach((item) => {
 		groups.get(item.team_id).players.push(item);
 	});
 	return [...groups.values()];
@@ -171,8 +178,8 @@ const slotsFor = (team) => {
 	return slots;
 };
 
-const openPlayers = computed(() => unassignedPlayers(players.value, rosters.value));
-const openTeams = computed(() => teamsWithRoom(seasonTeams.value, rosters.value));
+const openPlayers = computed(() => unassignedPlayers(players.value, activeSeasonRosters.value));
+const openTeams = computed(() => teamsWithRoom(seasonTeams.value, activeSeasonRosters.value));
 
 watch(openPlayers, (list) => {
 	if (assignForm.player_id && !list.some((player) => player.id === assignForm.player_id)) {

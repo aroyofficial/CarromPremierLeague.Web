@@ -141,6 +141,8 @@ import { useRosterStore } from "@/store/rosterStore";
 import { usePlayerStore } from "@/store/playerStore";
 import { useStatsStore } from "@/store/statsStore";
 import { useCountryStore } from "@/store/countryStore";
+import { seasonService } from "@/services/seasonService";
+import { resolveSeasonTeams } from "@/utils/seasonTeams";
 import dayjs from "@/plugins/dayjs";
 import { playerName } from "@/utils/media";
 import { areas } from "@/utils/realtimeRules";
@@ -162,7 +164,7 @@ const selectedTeamFilter = ref(TEAM_FILTER_ALL);
 const playerSearch = ref("");
 const loading = ref(false);
 const seasons = ref([]);
-const teams = ref([]);
+const seasonTeams = ref([]);
 const seasonRosters = ref([]);
 const seasonPlayerStats = ref(new Map());
 const dropdownPopperOptions = ref({
@@ -177,6 +179,10 @@ const dropdownPopperOptions = ref({
 
 const isAllSeasons = computed(() => selectedSeason.value === SEASON_FILTER_ALL);
 
+const teams = computed(() =>
+	isAllSeasons.value ? [] : resolveSeasonTeams(seasonTeams.value, teamStore.teams),
+);
+
 const countryById = computed(() => {
 	const map = new Map();
 	for (const country of countryStore.countries || []) {
@@ -185,21 +191,22 @@ const countryById = computed(() => {
 	return map;
 });
 
-const playerTeamMap = computed(() => {
-	const map = new Map();
-	for (const teamHistory of seasonRosters.value || []) {
-		const teamId = teamHistory.team_id;
-		for (const player of teamHistory.players || []) {
-			map.set(player.player_id, teamId);
-		}
-	}
-	return map;
-});
-
 const teamById = computed(() => {
 	const map = new Map();
 	for (const team of teams.value || []) {
 		map.set(team.id, team);
+	}
+	return map;
+});
+
+const playerTeamMap = computed(() => {
+	const map = new Map();
+	for (const teamHistory of seasonRosters.value || []) {
+		const teamId = Number(teamHistory.team_id);
+		if (!teamById.value.has(teamId)) continue;
+		for (const player of teamHistory.players || []) {
+			map.set(player.player_id, teamId);
+		}
 	}
 	return map;
 });
@@ -321,6 +328,7 @@ const fetchPlayersDirectory = async (options) => {
 					seasonStore.setSeason(selectedSeason.value);
 					await rosterStore.fetchTeamDetails(selectedSeason.value);
 				})(),
+				seasonService.getTeams(selectedSeason.value),
 			);
 		}
 
@@ -329,6 +337,7 @@ const fetchPlayersDirectory = async (options) => {
 		const playersResult = results[0];
 		const countriesResult = results[1];
 		const rosterResult = !isAllSeasons.value ? results[2] : null;
+		const seasonTeamsResult = !isAllSeasons.value ? results[3] : null;
 
 		if (playersResult.status === "rejected") {
 			console.error("Failed to fetch players", playersResult.reason);
@@ -344,6 +353,15 @@ const fetchPlayersDirectory = async (options) => {
 		} else {
 			seasonRosters.value = [];
 			selectedTeamFilter.value = TEAM_FILTER_ALL;
+		}
+
+		if (!isAllSeasons.value && seasonTeamsResult?.status === "fulfilled") {
+			seasonTeams.value = seasonTeamsResult.value?.data || [];
+		} else if (!isAllSeasons.value) {
+			console.error("Failed to fetch season teams", seasonTeamsResult?.reason);
+			if (!quiet) seasonTeams.value = [];
+		} else {
+			seasonTeams.value = [];
 		}
 
 		if (isAllSeasons.value) {
@@ -372,16 +390,17 @@ watch(
 		seasons.value = next;
 	},
 );
-watch(
-	() => teamStore.teams,
-	(next) => {
-		teams.value = next;
-	},
-);
+watch(teams, (next) => {
+	if (
+		selectedTeamFilter.value !== TEAM_FILTER_ALL &&
+		!next.some((team) => team.id === selectedTeamFilter.value)
+	) {
+		selectedTeamFilter.value = TEAM_FILTER_ALL;
+	}
+});
 
 onMounted(() => {
 	seasons.value = seasonStore.visibleSeasons;
-	teams.value = teamStore.teams;
 	selectedSeason.value = SEASON_FILTER_ALL;
 	fetchPlayersDirectory();
 });
