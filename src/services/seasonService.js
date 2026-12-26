@@ -9,6 +9,10 @@ export const seasonService = {
 		return await api.get(`seasons/${id}`);
 	},
 
+	async getTeams(seasonId) {
+		return await api.get(`seasons/${seasonId}/teams`);
+	},
+
 	async getLeagueTable(seasonId) {
 		return await api.get(`seasons/${seasonId}/league-table`);
 	},

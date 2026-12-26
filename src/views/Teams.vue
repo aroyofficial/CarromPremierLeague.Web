@@ -327,6 +327,7 @@ import { seasonService } from "@/services/seasonService";
 import { statsService } from "@/services/statsService";
 import { isSeasonFinished } from "@/utils/season";
 import { buildSeasonKnockoutAnalysis } from "@/utils/knockoutPath";
+import { resolveSeasonTeams } from "@/utils/seasonTeams";
 import { settlePageLoader } from "@/utils/common";
 import { areas } from "@/utils/realtimeRules";
 import { useLive } from "@/utils/useLive";
@@ -337,6 +338,7 @@ const rosterStore = useRosterStore();
 const selectedSeason = ref(null);
 const seasons = ref([]);
 const loading = ref(false);
+const seasonTeams = ref([]);
 const seasonRosters = ref([]);
 const seasonStandings = ref([]);
 const seasonMatches = ref([]);
@@ -345,6 +347,7 @@ const seasonTableStatus = ref(null);
 const championSeasonsByTeamId = ref(new Map());
 const knockoutDialogVisible = ref(false);
 const selectedKnockoutTeamId = ref(null);
+let rosterRequest = 0;
 const dropdownPopperOptions = ref({
 	placement: "bottom-start",
 	modifiers: [
@@ -363,7 +366,7 @@ const rosterByTeamId = computed(() => {
 	return map;
 });
 
-const teams = computed(() => teamStore.teams || []);
+const teams = computed(() => resolveSeasonTeams(seasonTeams.value, teamStore.teams));
 
 const seasonParticipantTeams = computed(() => {
 	const ids = new Set();

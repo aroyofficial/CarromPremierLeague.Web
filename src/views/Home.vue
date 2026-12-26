@@ -162,7 +162,7 @@ const quickLinks = computed(() => [
 	{ to: Routes.PLAYERS, icon: "🎯", title: "Players", text: "Profiles and career numbers" },
 ]);
 
-const seasonStart = (season) => dayjs.tz(`${season.start_date} 00:00`, LEAGUE_TIMEZONE);
+const seasonStart = (season) => dayjs.tz(`${String(season.start_date).slice(0, 10)} 00:00`, LEAGUE_TIMEZONE);
 
 const upcomingSeason = computed(() =>
 	heroKnown.value ? countdownSeason(seasonStore.seasons, currentFinished.value) : null,
@@ -172,17 +172,22 @@ const countdownTarget = computed(() =>
 	upcomingSeason.value ? seasonStart(upcomingSeason.value).valueOf() : null,
 );
 
+const seasonIsLive = computed(
+	() =>
+		Boolean(upcomingSeason.value) &&
+		(seasonStarted.value || dayjs().valueOf() >= countdownTarget.value),
+);
+
 const heroEyebrow = computed(() => {
 	if (champion.value) return "Champions";
 	if (!upcomingSeason.value) return "Carrom Premier League";
-	return seasonStarted.value || dayjs().valueOf() >= countdownTarget.value
-		? "Now Playing"
-		: "Upcoming Season";
+	return seasonIsLive.value ? "Now Playing" : "Upcoming Season";
 });
 
 const heroTitle = computed(() => {
 	if (champion.value) return champion.value.teamName;
-	return upcomingSeason.value ? `${upcomingSeason.value.name} is coming` : "The board is being set";
+	if (!upcomingSeason.value) return "The board is being set";
+	return seasonIsLive.value ? upcomingSeason.value.name : `${upcomingSeason.value.name} is coming`;
 });
 
 const heroSubtitle = computed(() => {
@@ -190,8 +195,11 @@ const heroSubtitle = computed(() => {
 	if (!upcomingSeason.value) {
 		return "Dates for the next season will be announced soon. Stay tuned!";
 	}
-	const start = seasonStart(upcomingSeason.value).format("dddd, D MMMM YYYY");
 	const length = regulationMinuteLabel(settingsStore.regulation_minutes);
+	if (seasonIsLive.value) {
+		return `The season is underway — ${length} games, and a new champion to crown.${heroQueenClause(settingsStore)}`;
+	}
+	const start = seasonStart(upcomingSeason.value).format("dddd, D MMMM YYYY");
 	return `The season opens on ${start}, with the first strike — ${length} games, and a new champion to crown.${heroQueenClause(settingsStore)}`;
 });
 

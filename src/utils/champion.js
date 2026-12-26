@@ -29,18 +29,22 @@ const leagueToday = () =>
 const openingDay = (season) => (season?.start_date ? String(season.start_date).slice(0, 10) : "");
 
 /** A visible season whose opening day is still ahead. */
-const opensLater = (season) => Boolean(season?.show && openingDay(season) > leagueToday());
+const opensLater = (season, today = leagueToday()) =>
+	Boolean(season?.show && openingDay(season) > today);
 
 /**
- * The countdown is for a visible season that has not opened.
- * A finished season is not that season, even when its start date is still ahead.
+ * The countdown/hero season is either a visible season whose opening day is still ahead,
+ * or the current visible season while it is still unfinished (e.g. opening day or in progress).
+ * A finished season never counts down, even when its start date is still ahead.
  */
-export const countdownSeason = (seasons, currentFinished) => {
+export const countdownSeason = (seasons, currentFinished, today = leagueToday()) => {
 	const current = currentShownSeason(seasons);
-	return (
+	const upcoming =
 		(seasons || [])
-			.filter(opensLater)
+			.filter((season) => opensLater(season, today))
 			.filter((season) => !(currentFinished && current && season.id === current.id))
-			.sort((a, b) => openingDay(a).localeCompare(openingDay(b)))[0] || null
-	);
+			.sort((a, b) => openingDay(a).localeCompare(openingDay(b)))[0] || null;
+	if (upcoming) return upcoming;
+	if (current && !currentFinished && openingDay(current)) return current;
+	return null;
 };

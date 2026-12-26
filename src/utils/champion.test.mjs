@@ -38,6 +38,19 @@ test("another visible season still counts down when the current one is finished"
 	assert.equal(countdownSeason([finished, coming], true).id, 3);
 });
 
+test("an unfinished current season is still shown on or after its opening day", () => {
+	const today = "2026-12-27";
+	const openingToday = { id: 3, name: "CPL 2026 Season 3", show: true, start_date: "2026-12-27" };
+	const startedEarlier = { id: 3, name: "CPL 2026 Season 3", show: true, start_date: "2026-12-25" };
+	const noDate = { id: 3, name: "CPL 2026 Season 3", show: true, start_date: null };
+	const older = { id: 2, name: "CPL 2025 Season 2", show: true, start_date: "2025-12-20" };
+
+	assert.equal(countdownSeason([openingToday, older], false, today).id, 3);
+	assert.equal(countdownSeason([startedEarlier, older], false, today).id, 3);
+	assert.equal(countdownSeason([openingToday, older], true, today), null);
+	assert.equal(countdownSeason([noDate], false, today), null);
+});
+
 test("the dismissal is remembered per season and champion", () => {
 	assert.equal(championSeenKey(3, 8), "cpl-champion:3:8");
 	assert.notEqual(championSeenKey(3, 8), championSeenKey(2, 8));
