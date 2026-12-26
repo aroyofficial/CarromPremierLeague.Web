@@ -39,14 +39,14 @@
 					<p class="hero-subtitle">{{ heroSubtitle }}</p>
 
 					<SeasonCountdown
-						v-if="countdownTarget && !champion"
+						v-if="countdownTarget && !champion && !seasonIsLive"
 						:target="countdownTarget"
 						@finished="onCountdownFinished"
 					/>
 
 					<div class="hero-ctas">
 						<router-link :to="Routes.TEAMS" class="cta cta-primary">Meet the Teams</router-link>
-						<router-link :to="Routes.RULES" class="cta cta-ghost">Read the Rules</router-link>
+						<router-link :to="Routes.SCHEDULE" class="cta cta-ghost">Check Matches</router-link>
 					</div>
 				</template>
 			</div>
@@ -181,7 +181,7 @@ const seasonIsLive = computed(
 const heroEyebrow = computed(() => {
 	if (champion.value) return "Champions";
 	if (!upcomingSeason.value) return "Carrom Premier League";
-	return seasonIsLive.value ? "Now Playing" : "Upcoming Season";
+	return seasonIsLive.value ? "Game On" : "Upcoming Season";
 });
 
 const heroTitle = computed(() => {
@@ -195,10 +195,10 @@ const heroSubtitle = computed(() => {
 	if (!upcomingSeason.value) {
 		return "Dates for the next season will be announced soon. Stay tuned!";
 	}
-	const length = regulationMinuteLabel(settingsStore.regulation_minutes);
 	if (seasonIsLive.value) {
-		return `The season is underway — ${length} games, and a new champion to crown.${heroQueenClause(settingsStore)}`;
+		return "A new season, and a new champion is waiting to wear the crown.";
 	}
+	const length = regulationMinuteLabel(settingsStore.regulation_minutes);
 	const start = seasonStart(upcomingSeason.value).format("dddd, D MMMM YYYY");
 	return `The season opens on ${start}, with the first strike — ${length} games, and a new champion to crown.${heroQueenClause(settingsStore)}`;
 });
