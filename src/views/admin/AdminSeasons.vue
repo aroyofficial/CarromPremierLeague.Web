@@ -144,7 +144,7 @@
 						</div>
 					</template>
 				</el-table-column>
-				<el-table-column width="90" align="right">
+				<el-table-column width="112" align="right" class-name="season-team-action-col">
 					<template #default="{ row }">
 						<el-button size="small" type="danger" plain @click="removeTeam(row)">Remove</el-button>
 					</template>
@@ -415,5 +415,11 @@ onMounted(() => settlePageLoader(load));
 .schedule-summary {
 	margin: 4px 0 0;
 	color: var(--el-text-color-secondary);
+}
+
+:deep(.season-team-action-col .cell) {
+	overflow: visible;
+	text-overflow: clip;
+	white-space: nowrap;
 }
 </style>
