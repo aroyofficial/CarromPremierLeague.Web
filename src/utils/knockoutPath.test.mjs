@@ -183,3 +183,132 @@ test("8-team season uses Qualifier 1, Eliminator, Qualifier 2 & Final (Top 4)", 
 	assert.equal(analysis.byTeam.get(1).spots, 4);
 	assert.ok(analysis.byTeam.get(1).combinations.length > 0);
 });
+
+test("predictionsReady stays false until every team plays at least 1 match", () => {
+	const teams = [
+		{ id: 1, name: "Alpha" },
+		{ id: 2, name: "Bravo" },
+		{ id: 3, name: "Charlie" },
+		{ id: 4, name: "Delta" },
+	];
+
+	// Only 1 match played: Alpha & Bravo have played 1, Charlie & Delta have played 0
+	const partialMatches = [
+		{ id: 1, order: 1, category: 1, status: 3, team1: 1, team2: 2, outcome: 1, net_points: 3 },
+		{ id: 2, order: 2, category: 1, status: 1, team1: 3, team2: 4, outcome: null, net_points: null },
+		{ id: 3, order: 3, category: 1, status: 1, team1: 1, team2: 3, outcome: null, net_points: null },
+		{ id: 4, order: 4, category: 1, status: 1, team1: 2, team2: 4, outcome: null, net_points: null },
+		{ id: 5, order: 5, category: 1, status: 1, team1: 1, team2: 4, outcome: null, net_points: null },
+		{ id: 6, order: 6, category: 1, status: 1, team1: 2, team2: 3, outcome: null, net_points: null },
+	];
+	const partial = buildSeasonKnockoutAnalysis({ teams, matches: partialMatches });
+	assert.equal(partial.leagueOpen, true);
+	assert.equal(partial.teamsPlayedCount, 2);
+	assert.equal(partial.totalTeamsCount, 4);
+	assert.equal(partial.everyTeamPlayedAtLeastOne, false);
+	assert.equal(partial.predictionsReady, false);
+
+	// Now Charlie vs Delta is also played -> every team has played >= 1 match
+	const readyMatches = partialMatches.map((m) =>
+		m.id === 2 ? { ...m, status: 3, outcome: 1, net_points: 2 } : m,
+	);
+	const ready = buildSeasonKnockoutAnalysis({ teams, matches: readyMatches });
+	assert.equal(ready.teamsPlayedCount, 4);
+	assert.equal(ready.everyTeamPlayedAtLeastOne, true);
+	assert.equal(ready.predictionsReady, true);
+	assert.deepEqual(ready.byTeam.get(1).recentForm, ["W"]);
+	assert.deepEqual(ready.byTeam.get(2).recentForm, ["L"]);
+});
+
+test("past head-to-head and multi-season player history influence fixture & qualification odds", () => {
+	const teams = [
+		{ id: 1, name: "Alpha" },
+		{ id: 2, name: "Bravo" },
+		{ id: 3, name: "Charlie" },
+		{ id: 4, name: "Delta" },
+	];
+
+	// All 4 teams tied at 1 match played, 1 draw, 1 pt, 0 NET so season form is identical
+	const matches = [
+		{ id: 1, order: 1, category: 1, status: 3, team1: 1, team2: 3, outcome: 3, net_points: 0 },
+		{ id: 2, order: 2, category: 1, status: 3, team1: 2, team2: 4, outcome: 3, net_points: 0 },
+		{
+			id: 3,
+			order: 3,
+			category: 1,
+			status: 1,
+			team1: 1,
+			team2: 2,
+			outcome: null,
+			net_points: null,
+			head_to_head: {
+				matches_played: 5,
+				team1_wins: 5,
+				team2_wins: 0,
+				draws: 0,
+				team1_net_points: 20,
+				team2_net_points: -20,
+			},
+		},
+		{ id: 4, order: 4, category: 1, status: 1, team1: 3, team2: 4, outcome: null, net_points: null },
+		{ id: 5, order: 5, category: 1, status: 1, team1: 1, team2: 4, outcome: null, net_points: null },
+		{ id: 6, order: 6, category: 1, status: 1, team1: 2, team2: 3, outcome: null, net_points: null },
+	];
+
+	// Roster: Player 101 now plays for Alpha (team 1), even though in Season 1 they played for another team
+	const rosterByTeam = new Map([
+		[1, [{ id: 101, first_name: "Star", last_name: "Striker" }]],
+		[2, [{ id: 202, first_name: "Cold", last_name: "Player" }]],
+		[3, []],
+		[4, []],
+	]);
+
+	const seasonHistoryStats = [
+		{
+			seasonId: 2,
+			seasonName: "Season 2",
+			players: [
+				{ player_id: 101, first_name: "Star", last_name: "Striker", team_id: 1, matches_played: 1, coins_pocketed: 9, coins_fined: 0, strikers_pocketed: 0 },
+				{ player_id: 202, first_name: "Cold", last_name: "Player", team_id: 2, matches_played: 1, coins_pocketed: 2, coins_fined: 3, strikers_pocketed: 2 },
+			],
+		},
+		{
+			seasonId: 1,
+			seasonName: "Season 1",
+			players: [
+				// Played for team 4 in Season 1, transferred to team 1 in Season 2!
+				{ player_id: 101, first_name: "Star", last_name: "Striker", team_id: 4, matches_played: 5, coins_pocketed: 42, coins_fined: 2, strikers_pocketed: 0 },
+				{ player_id: 202, first_name: "Cold", last_name: "Player", team_id: 2, matches_played: 5, coins_pocketed: 12, coins_fined: 10, strikers_pocketed: 4 },
+			],
+		},
+	];
+
+	const analysis = buildSeasonKnockoutAnalysis({
+		teams,
+		matches,
+		rosterByTeam,
+		seasonHistoryStats,
+		currentSeasonId: 2,
+	});
+
+	assert.equal(analysis.predictionsReady, true);
+	const alpha = analysis.byTeam.get(1);
+	const bravo = analysis.byTeam.get(2);
+
+	// Alpha dominates H2H vs Bravo + has stronger multi-season player stats
+	const alphaVsBravo = alpha.remainingFixtures.find((f) => f.opponentId === 2);
+	assert.ok(alphaVsBravo.h2h);
+	assert.equal(alphaVsBravo.h2h.label, "H2H 5–0");
+	assert.ok(alphaVsBravo.winPercent > 65, `Expected Alpha >65% vs Bravo, got ${alphaVsBravo.winPercent}%`);
+	assert.ok(alpha.probability > bravo.probability);
+	assert.equal(alpha.h2hSummary.hasHistory, true);
+	assert.equal(alpha.h2hSummary.wins, 5);
+	assert.equal(alpha.playerStatsSeasonsCount, 2);
+
+	// Player 101's multi-season history should attach to Alpha (team 1) with both Season 2 and Season 1 entries
+	const starPlayer = alpha.teamPlayerStats.players.find((p) => p.playerId === 101);
+	assert.ok(starPlayer);
+	assert.equal(starPlayer.seasons.length, 2);
+	assert.equal(starPlayer.seasons[0].seasonName, "Season 2");
+	assert.equal(starPlayer.seasons[1].seasonName, "Season 1");
+});

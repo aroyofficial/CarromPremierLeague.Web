@@ -187,6 +187,18 @@ function normalizeLeagueMatches(matches = []) {
 		const netPoints =
 			raw?.net_points != null ? Number(raw.net_points) : raw?.NetPoints != null ? Number(raw.NetPoints) : 0;
 		const winProb = raw?.win_probability || null;
+		const rawH2h = raw?.head_to_head || raw?.headToHead || null;
+		const headToHead =
+			rawH2h && Number(rawH2h.matches_played ?? rawH2h.matchesPlayed ?? 0) > 0
+				? {
+						matchesPlayed: Number(rawH2h.matches_played ?? rawH2h.matchesPlayed ?? 0),
+						team1Wins: Number(rawH2h.team1_wins ?? rawH2h.team1Wins ?? 0),
+						team2Wins: Number(rawH2h.team2_wins ?? rawH2h.team2Wins ?? 0),
+						draws: Number(rawH2h.draws ?? 0),
+						team1NetPoints: Number(rawH2h.team1_net_points ?? rawH2h.team1NetPoints ?? 0),
+						team2NetPoints: Number(rawH2h.team2_net_points ?? rawH2h.team2NetPoints ?? 0),
+					}
+				: null;
 		out.push({
 			id: Number(raw?.id ?? raw?.Id ?? out.length + 1),
 			order: Number(raw?.order ?? raw?.Order ?? out.length + 1),
@@ -196,6 +208,7 @@ function normalizeLeagueMatches(matches = []) {
 			outcome,
 			netPoints: Number.isFinite(netPoints) ? netPoints : 0,
 			winProbability: winProb,
+			headToHead,
 		});
 	}
 	return out;
@@ -603,11 +616,195 @@ function analyzePointsTarget({
 	};
 }
 
+function computePlayerImpact(p) {
+	const mp = Math.max(1, Number(p?.matches_played ?? p?.MatchesPlayed ?? 1));
+	const coins = Number(p?.coins_pocketed ?? p?.CoinsPocketed ?? 0);
+	const oppCoins = Number(p?.opponent_coins_pocketed ?? p?.OpponentCoinsPocketed ?? 0);
+	const fines =
+		Number(p?.coins_fined ?? p?.CoinsFined ?? 0) ||
+		Number(p?.single_fines ?? 0) + 2 * Number(p?.double_fines ?? 0);
+	const strikers = Number(p?.strikers_pocketed ?? p?.StrikersPocketed ?? 0);
+	const netCoins = coins - fines;
+	const impactPerMatch = (coins - fines - oppCoins * 0.5 - strikers * 0.25) / mp;
+	return { mp, coins, oppCoins, fines, strikers, netCoins, impactPerMatch };
+}
+
 /**
- * Compute per-team player strength from season player stats (if available).
- * Returns `{ available, byTeam, summaryText }`.
+ * Compute per-team player strength from one or more seasons of player stats.
+ *
+ * When `seasonHistoryStats` (`[{ seasonId, seasonName, players }]`, newest first) and
+ * `rosterByTeam` (`Map<teamId, players[]>`) are supplied, every rostered player's performance
+ * across each and every season they played is combined with recency weighting (current season
+ * weighted highest, prior seasons decayed by 0.65 per season).
  */
-export function evaluatePlayerStatsStrength(playerStats = [], rosterByTeam = new Map()) {
+export function evaluatePlayerStatsStrength(
+	playerStats = [],
+	rosterByTeam = new Map(),
+	seasonHistoryStats = [],
+	currentSeasonId = null,
+) {
+	const historyList = Array.isArray(seasonHistoryStats)
+		? seasonHistoryStats.filter((entry) => Array.isArray(entry?.players))
+		: [];
+
+	if (historyList.length > 0) {
+		// Sort current season first, then newest seasonId descending so recency decay is deterministic.
+		const orderedSeasons = [...historyList].sort((a, b) => {
+			if (currentSeasonId != null) {
+				if (Number(a.seasonId) === Number(currentSeasonId)) return -1;
+				if (Number(b.seasonId) === Number(currentSeasonId)) return 1;
+			}
+			return Number(b.seasonId || 0) - Number(a.seasonId || 0);
+		});
+
+		// Index every player's performance by season.
+		const playerSeasons = new Map();
+		const playerMeta = new Map();
+		const currentSeasonTeamByPlayer = new Map();
+		let seasonsWithData = 0;
+
+		orderedSeasons.forEach((entry, ageIndex) => {
+			const seasonId = Number(entry.seasonId || 0);
+			const seasonName = String(entry.seasonName || `Season ${seasonId}`);
+			const decay = Math.pow(0.65, ageIndex);
+			let hadActive = false;
+
+			for (const p of entry.players || []) {
+				const mpRaw = Number(p?.matches_played ?? p?.MatchesPlayed ?? 0);
+				if (mpRaw <= 0) continue;
+				hadActive = true;
+				const playerId = Number(p?.player_id ?? p?.PlayerId ?? 0);
+				if (!playerId) continue;
+				const stats = computePlayerImpact(p);
+				const name = [p?.first_name ?? p?.FirstName, p?.last_name ?? p?.LastName]
+					.filter(Boolean)
+					.join(" ")
+					.trim();
+				if (name && !playerMeta.has(playerId)) {
+					playerMeta.set(playerId, {
+						name,
+						avatarUrl: p?.avatar_url ?? p?.AvatarUrl ?? "",
+					});
+				}
+				if (ageIndex === 0 && Number(p?.team_id ?? p?.TeamId ?? 0) > 0) {
+					currentSeasonTeamByPlayer.set(playerId, Number(p?.team_id ?? p?.TeamId));
+				}
+				if (!playerSeasons.has(playerId)) playerSeasons.set(playerId, []);
+				playerSeasons.get(playerId).push({
+					seasonId,
+					seasonName,
+					matchesPlayed: stats.mp,
+					coinsPocketed: stats.coins,
+					fines: stats.fines,
+					netCoins: stats.netCoins,
+					impactPerMatch: stats.impactPerMatch,
+					weight: decay * Math.min(stats.mp, 6),
+				});
+			}
+			if (hadActive) seasonsWithData += 1;
+		});
+
+		// Map players to current-season teams via rosterByTeam (falls back to currentSeasonTeamByPlayer).
+		const teamPlayerIds = new Map();
+		const hasExplicitRoster = rosterByTeam instanceof Map && rosterByTeam.size > 0;
+		if (hasExplicitRoster) {
+			for (const [rawTeamId, members] of rosterByTeam.entries()) {
+				const teamId = Number(rawTeamId);
+				if (!teamId) continue;
+				const ids = [];
+				for (const member of members || []) {
+					const pid = Number(member?.player_id ?? member?.PlayerId ?? member?.id ?? 0);
+					if (!pid) continue;
+					ids.push(pid);
+					const name = [member?.first_name ?? member?.FirstName, member?.last_name ?? member?.LastName]
+						.filter(Boolean)
+						.join(" ")
+						.trim();
+					if (name) {
+						playerMeta.set(pid, {
+							name,
+							avatarUrl: member?.avatar_url ?? member?.AvatarUrl ?? playerMeta.get(pid)?.avatarUrl ?? "",
+						});
+					}
+				}
+				if (ids.length) teamPlayerIds.set(teamId, ids);
+			}
+		} else {
+			for (const [pid, tid] of currentSeasonTeamByPlayer.entries()) {
+				if (!teamPlayerIds.has(tid)) teamPlayerIds.set(tid, []);
+				teamPlayerIds.get(tid).push(pid);
+			}
+		}
+
+		const teamBuckets = new Map();
+		for (const [teamId, pids] of teamPlayerIds.entries()) {
+			const players = [];
+			let totalCoins = 0;
+			let totalFines = 0;
+			let totalMatches = 0;
+			for (const pid of pids) {
+				const seasons = playerSeasons.get(pid) || [];
+				if (!seasons.length) continue;
+				const weightSum = seasons.reduce((acc, s) => acc + s.weight, 0);
+				const weightedImpact =
+					weightSum > 0
+						? seasons.reduce((acc, s) => acc + s.impactPerMatch * s.weight, 0) / weightSum
+						: 0;
+				const mp = seasons.reduce((acc, s) => acc + s.matchesPlayed, 0);
+				const coins = seasons.reduce((acc, s) => acc + s.coinsPocketed, 0);
+				const fines = seasons.reduce((acc, s) => acc + s.fines, 0);
+				const meta = playerMeta.get(pid) || { name: `Player #${pid}`, avatarUrl: "" };
+				players.push({
+					playerId: pid,
+					name: meta.name,
+					avatarUrl: meta.avatarUrl,
+					matchesPlayed: mp,
+					coinsPocketed: coins,
+					fines,
+					impactPerMatch: weightedImpact,
+					seasons: seasons.map(({ weight, ...rest }) => rest),
+				});
+				totalCoins += coins;
+				totalFines += fines;
+				totalMatches += mp;
+			}
+			if (players.length) {
+				teamBuckets.set(teamId, { players, totalCoins, totalFines, totalMatches });
+			}
+		}
+
+		if (teamBuckets.size > 0) {
+			const ratings = new Map();
+			let sum = 0;
+			let count = 0;
+			for (const [teamId, bucket] of teamBuckets.entries()) {
+				const avgImpact =
+					bucket.players.reduce((acc, pl) => acc + pl.impactPerMatch, 0) / Math.max(1, bucket.players.length);
+				ratings.set(teamId, {
+					avgImpact,
+					totalCoins: bucket.totalCoins,
+					totalFines: bucket.totalFines,
+					players: bucket.players,
+				});
+				sum += avgImpact;
+				count += 1;
+			}
+			const leagueMean = count > 0 ? sum / count : 0;
+			for (const info of ratings.values()) {
+				info.relativeEdge = Math.max(-1, Math.min(1, (info.avgImpact - leagueMean) / 4.0));
+			}
+			return {
+				available: true,
+				seasonsCount: seasonsWithData,
+				byTeam: ratings,
+				note:
+					seasonsWithData > 1
+						? `Recency-weighted player performance across ${seasonsWithData} seasons (coins, fines, and match impact).`
+						: "Includes player coin-potting efficiency, fine discipline, and match form.",
+			};
+		}
+	}
+
 	const rawList = Array.isArray(playerStats)
 		? playerStats
 		: Array.isArray(playerStats?.players)
@@ -618,8 +815,9 @@ export function evaluatePlayerStatsStrength(playerStats = [], rosterByTeam = new
 	if (activePlayers.length === 0) {
 		return {
 			available: false,
+			seasonsCount: 0,
 			byTeam: new Map(),
-			note: "Player match statistics are not recorded for this season yet — probability uses played match form and standings.",
+			note: "Player match statistics are not recorded yet — prediction uses standings, form, and head-to-head.",
 		};
 	}
 
@@ -627,15 +825,7 @@ export function evaluatePlayerStatsStrength(playerStats = [], rosterByTeam = new
 	for (const p of activePlayers) {
 		const teamId = Number(p?.team_id ?? p?.TeamId ?? 0);
 		if (!teamId) continue;
-		const mp = Math.max(1, Number(p?.matches_played ?? p?.MatchesPlayed ?? 1));
-		const coins = Number(p?.coins_pocketed ?? p?.CoinsPocketed ?? 0);
-		const oppCoins = Number(p?.opponent_coins_pocketed ?? p?.OpponentCoinsPocketed ?? 0);
-		const fines =
-			Number(p?.coins_fined ?? p?.CoinsFined ?? 0) ||
-			Number(p?.single_fines ?? 0) + 2 * Number(p?.double_fines ?? 0);
-		const strikers = Number(p?.strikers_pocketed ?? p?.StrikersPocketed ?? 0);
-		// Effective coin contribution per match
-		const impactPerMatch = (coins - fines - oppCoins * 0.5 - strikers * 0.25) / mp;
+		const stats = computePlayerImpact(p);
 		if (!teamBuckets.has(teamId)) {
 			teamBuckets.set(teamId, {
 				players: [],
@@ -648,14 +838,26 @@ export function evaluatePlayerStatsStrength(playerStats = [], rosterByTeam = new
 		bucket.players.push({
 			playerId: Number(p?.player_id ?? p?.PlayerId),
 			name: [p?.first_name ?? p?.FirstName, p?.last_name ?? p?.LastName].filter(Boolean).join(" ").trim(),
-			matchesPlayed: mp,
-			coinsPocketed: coins,
-			fines,
-			impactPerMatch,
+			avatarUrl: p?.avatar_url ?? p?.AvatarUrl ?? "",
+			matchesPlayed: stats.mp,
+			coinsPocketed: stats.coins,
+			fines: stats.fines,
+			impactPerMatch: stats.impactPerMatch,
+			seasons: [
+				{
+					seasonId: Number(currentSeasonId || 0),
+					seasonName: "Current Season",
+					matchesPlayed: stats.mp,
+					coinsPocketed: stats.coins,
+					fines: stats.fines,
+					netCoins: stats.netCoins,
+					impactPerMatch: stats.impactPerMatch,
+				},
+			],
 		});
-		bucket.totalCoins += coins;
-		bucket.totalFines += fines;
-		bucket.totalMatches += mp;
+		bucket.totalCoins += stats.coins;
+		bucket.totalFines += stats.fines;
+		bucket.totalMatches += stats.mp;
 	}
 
 	const ratings = new Map();
@@ -674,55 +876,128 @@ export function evaluatePlayerStatsStrength(playerStats = [], rosterByTeam = new
 		count += 1;
 	}
 	const leagueMean = count > 0 ? sum / count : 0;
-	for (const [teamId, info] of ratings.entries()) {
+	for (const info of ratings.values()) {
 		info.relativeEdge = Math.max(-1, Math.min(1, (info.avgImpact - leagueMean) / 4.0));
 	}
 
 	return {
 		available: true,
+		seasonsCount: 1,
 		byTeam: ratings,
 		note: "Includes player coin-potting efficiency, fine discipline, and match form.",
 	};
 }
 
+function computeRecentForm(teamIds, leagueMatches) {
+	const formMap = new Map();
+	for (const id of teamIds) formMap.set(id, { results: [], edge: 0 });
+	const played = [...leagueMatches]
+		.filter((m) => m.status === PLAYED_STATUS_ID)
+		.sort((a, b) => a.order - b.order || a.id - b.id);
+
+	for (const m of played) {
+		const f1 = formMap.get(m.team1Id);
+		const f2 = formMap.get(m.team2Id);
+		if (!f1 || !f2) continue;
+		const margin = Math.max(0, Number(m.netPoints) || 0);
+		if (m.outcome === TEAM1_WIN_OUTCOME) {
+			f1.results.push({ result: "W", pts: 2, net: margin });
+			f2.results.push({ result: "L", pts: 0, net: -margin });
+		} else if (m.outcome === TEAM2_WIN_OUTCOME) {
+			f1.results.push({ result: "L", pts: 0, net: -margin });
+			f2.results.push({ result: "W", pts: 2, net: margin });
+		} else {
+			f1.results.push({ result: "D", pts: 1, net: 0 });
+			f2.results.push({ result: "D", pts: 1, net: 0 });
+		}
+	}
+
+	for (const info of formMap.values()) {
+		const recent = info.results.slice(-5);
+		info.recent = recent.map((item) => item.result);
+		if (recent.length > 0) {
+			const avgPts = recent.reduce((acc, item) => acc + item.pts, 0) / recent.length;
+			const avgNet = recent.reduce((acc, item) => acc + item.net, 0) / recent.length;
+			info.edge = Math.max(-1, Math.min(1, 0.6 * ((avgPts - 1) / 1.0) + 0.4 * (avgNet / 5.0)));
+		} else {
+			info.edge = 0;
+		}
+	}
+	return formMap;
+}
+
 /**
  * Estimate win/draw/loss probabilities and expected coin margin for an unplayed fixture between team1 and team2.
+ * Transparently combines season standings, recent momentum, all-time head-to-head, and multi-season player performance.
  */
-export function predictFixtureOutcome(match, baseRecords, playerStrength) {
+export function predictFixtureOutcome(match, baseRecords, playerStrength, recentFormByTeam = new Map()) {
 	const r1 = baseRecords.get(match.team1Id);
 	const r2 = baseRecords.get(match.team2Id);
 
+	const weightedEdges = [];
+
+	// 1. Current season standings (points/match + NET/match)
+	const mp1 = r1?.matchesPlayed || 0;
+	const mp2 = r2?.matchesPlayed || 0;
+	if (mp1 > 0 || mp2 > 0) {
+		const ppm1 = mp1 > 0 ? r1.points / mp1 : 1.0;
+		const ppm2 = mp2 > 0 ? r2.points / mp2 : 1.0;
+		const npm1 = mp1 > 0 ? r1.netPoints / mp1 : 0.0;
+		const npm2 = mp2 > 0 ? r2.netPoints / mp2 : 0.0;
+		const seasonEdge =
+			0.55 * Math.max(-1, Math.min(1, (ppm1 - ppm2) / 2.0)) +
+			0.45 * Math.max(-1, Math.min(1, (npm1 - npm2) / 4.5));
+		weightedEdges.push({ edge: seasonEdge, weight: 0.35 });
+	}
+
+	// 2. All-time Head-to-Head across seasons (when prior meetings exist)
+	const h2h = match.headToHead;
+	if (h2h && h2h.matchesPlayed > 0) {
+		const winEdge = (h2h.team1Wins - h2h.team2Wins) / h2h.matchesPlayed;
+		const netDiff = (h2h.team1NetPoints - h2h.team2NetPoints) / (h2h.matchesPlayed * 4.0);
+		const h2hEdge = 0.7 * Math.max(-1, Math.min(1, winEdge)) + 0.3 * Math.max(-1, Math.min(1, netDiff));
+		const confidence = Math.min(1, h2h.matchesPlayed / 3);
+		weightedEdges.push({ edge: h2hEdge, weight: 0.25 * (0.5 + 0.5 * confidence) });
+	}
+
+	// 3. Multi-season player performance
+	if (playerStrength?.available) {
+		const pEdge1 = playerStrength?.byTeam?.get(match.team1Id)?.relativeEdge || 0;
+		const pEdge2 = playerStrength?.byTeam?.get(match.team2Id)?.relativeEdge || 0;
+		const playerEdge = Math.max(-1, Math.min(1, pEdge1 - pEdge2));
+		weightedEdges.push({ edge: playerEdge, weight: 0.25 });
+	}
+
+	// 4. Recent match momentum in current season
+	const f1 = recentFormByTeam?.get?.(match.team1Id);
+	const f2 = recentFormByTeam?.get?.(match.team2Id);
+	if (f1?.recent?.length || f2?.recent?.length) {
+		const momentumEdge = Math.max(-1, Math.min(1, ((f1?.edge || 0) - (f2?.edge || 0)) / 1.5));
+		weightedEdges.push({ edge: momentumEdge, weight: 0.15 });
+	}
+
 	let team1WinShare = 0.5;
-	if (
+	if (weightedEdges.length > 0) {
+		const totalWeight = weightedEdges.reduce((acc, item) => acc + item.weight, 0);
+		const signal = weightedEdges.reduce((acc, item) => acc + item.edge * item.weight, 0) / totalWeight;
+		team1WinShare = 1 / (1 + Math.exp(-2.2 * signal));
+		if (
+			match.winProbability &&
+			Number.isFinite(Number(match.winProbability.team1_percent)) &&
+			Number(match.winProbability.team1_percent) > 0
+		) {
+			const apiShare = Number(match.winProbability.team1_percent) / 100;
+			team1WinShare = 0.7 * team1WinShare + 0.3 * apiShare;
+		}
+	} else if (
 		match.winProbability &&
 		Number.isFinite(Number(match.winProbability.team1_percent)) &&
 		Number(match.winProbability.team1_percent) > 0
 	) {
 		team1WinShare = Number(match.winProbability.team1_percent) / 100;
-	} else {
-		// Combine points-per-match edge, net-coins-per-match edge, and player stats edge
-		const mp1 = r1?.matchesPlayed || 0;
-		const mp2 = r2?.matchesPlayed || 0;
-		const ppm1 = mp1 > 0 ? r1.points / mp1 : 1.0;
-		const ppm2 = mp2 > 0 ? r2.points / mp2 : 1.0;
-		const npm1 = mp1 > 0 ? r1.netPoints / mp1 : 0.0;
-		const npm2 = mp2 > 0 ? r2.netPoints / mp2 : 0.0;
-
-		const pointsEdge = Math.max(-1, Math.min(1, (ppm1 - ppm2) / 2.0));
-		const netEdge = Math.max(-1, Math.min(1, (npm1 - npm2) / 4.5));
-
-		const pEdge1 = playerStrength?.byTeam?.get(match.team1Id)?.relativeEdge || 0;
-		const pEdge2 = playerStrength?.byTeam?.get(match.team2Id)?.relativeEdge || 0;
-		const playerEdge = Math.max(-1, Math.min(1, pEdge1 - pEdge2));
-
-		const signal = playerStrength?.available
-			? 0.40 * pointsEdge + 0.30 * netEdge + 0.30 * playerEdge
-			: 0.55 * pointsEdge + 0.45 * netEdge;
-
-		team1WinShare = 1 / (1 + Math.exp(-2.2 * signal));
 	}
 
-	// Carrom league matches can tie in regulation (~10% baseline when evenly matched, lower when lopsided)
+	// Carrom league matches can tie in regulation (~8% baseline when evenly matched, lower when lopsided)
 	const closeness = 1 - Math.min(1, Math.abs(team1WinShare - 0.5) * 2);
 	const pDraw = Math.round(0.08 * closeness * 1000) / 1000;
 	const decisive = 1 - pDraw;
@@ -748,6 +1023,7 @@ function computeQualificationProbabilities({
 	baseRecords,
 	remainingMatches,
 	playerStrength,
+	recentFormByTeam,
 	clinchedByTeam,
 	eliminatedByTeam,
 }) {
@@ -770,10 +1046,12 @@ function computeQualificationProbabilities({
 	}
 
 	const allZeroPlayed = [...baseRecords.values()].every((r) => (r.matchesPlayed || 0) === 0);
-	const anyExplicitWinProb = remainingMatches.some(
-		(m) => m.winProbability && Number.isFinite(Number(m.winProbability.team1_percent)),
+	const anyExplicitSignal = remainingMatches.some(
+		(m) =>
+			(m.winProbability && Number.isFinite(Number(m.winProbability.team1_percent))) ||
+			(m.headToHead && m.headToHead.matchesPlayed > 0),
 	);
-	if (allZeroPlayed && !playerStrength?.available && !anyExplicitWinProb) {
+	if (allZeroPlayed && !playerStrength?.available && !anyExplicitSignal) {
 		const equalQual = Math.max(1, Math.min(99, Math.round((spots / teamIds.length) * 100)));
 		const equalFirst = Math.max(1, Math.min(99, Math.round((1 / teamIds.length) * 100)));
 		for (const id of teamIds) {
@@ -787,7 +1065,7 @@ function computeQualificationProbabilities({
 
 	const fixtureProbs = remainingMatches.map((m) => ({
 		match: m,
-		...predictFixtureOutcome(m, baseRecords, playerStrength),
+		...predictFixtureOutcome(m, baseRecords, playerStrength, recentFormByTeam),
 	}));
 
 	const qualWeight = new Map(teamIds.map((id) => [id, 0]));
@@ -955,6 +1233,9 @@ export function buildSeasonKnockoutAnalysis({
 	standings = [],
 	matches = [],
 	playerStats = [],
+	seasonHistoryStats = [],
+	rosterByTeam = new Map(),
+	currentSeasonId = null,
 	seasonStatus = null,
 } = {}) {
 	const explicitIds = (teams || []).map((t) => Number(t?.id ?? t?.team_id)).filter((id) => Number.isFinite(id) && id > 0);
@@ -976,9 +1257,19 @@ export function buildSeasonKnockoutAnalysis({
 
 	const remainingMatches = leagueMatches.filter((m) => m.status !== PLAYED_STATUS_ID);
 	const playedCount = leagueMatches.filter((m) => m.status === PLAYED_STATUS_ID).length;
-	const playerStrength = evaluatePlayerStatsStrength(playerStats);
-
+	const teamsPlayedCount = [...baseRecords.values()].filter((r) => (r.matchesPlayed || 0) >= 1).length;
+	const everyTeamPlayedAtLeastOne = teamIds.length >= 2 && teamsPlayedCount === teamIds.length;
 	const spots = formatInfo.spots;
+	const predictionsReady = Boolean(leagueOpen && spots > 0 && everyTeamPlayedAtLeastOne);
+
+	const playerStrength = evaluatePlayerStatsStrength(
+		playerStats,
+		rosterByTeam,
+		seasonHistoryStats,
+		currentSeasonId,
+	);
+	const recentFormByTeam = computeRecentForm(teamIds, leagueMatches);
+
 	const cutStanding = spots > 0 && currentOrdered.length >= spots ? currentOrdered[spots - 1] : null;
 
 	const rawScenariosByTeam = new Map();
@@ -1100,6 +1391,7 @@ export function buildSeasonKnockoutAnalysis({
 		baseRecords,
 		remainingMatches,
 		playerStrength,
+		recentFormByTeam,
 		clinchedByTeam,
 		eliminatedByTeam,
 	});
@@ -1123,19 +1415,53 @@ export function buildSeasonKnockoutAnalysis({
 			? guaranteedCombos[guaranteedCombos.length - 1]
 			: qualifyingCombos[0] || null;
 
+		let h2hTotalMeetings = 0;
+		let h2hWins = 0;
+		let h2hLosses = 0;
+		let h2hDraws = 0;
+
 		const fixtures = teamRemaining.map((m) => {
-			const oppId = m.team1Id === teamId ? m.team2Id : m.team1Id;
-			const pred = predictFixtureOutcome(m, baseRecords, playerStrength);
-			const winPct = Math.round((m.team1Id === teamId ? pred.pTeam1 : pred.pTeam2) * 100);
+			const isTeam1 = m.team1Id === teamId;
+			const oppId = isTeam1 ? m.team2Id : m.team1Id;
+			const pred = predictFixtureOutcome(m, baseRecords, playerStrength, recentFormByTeam);
+			const winPct = Math.round((isTeam1 ? pred.pTeam1 : pred.pTeam2) * 100);
+			let h2h = null;
+			if (m.headToHead && m.headToHead.matchesPlayed > 0) {
+				const teamWins = isTeam1 ? m.headToHead.team1Wins : m.headToHead.team2Wins;
+				const oppWins = isTeam1 ? m.headToHead.team2Wins : m.headToHead.team1Wins;
+				const draws = m.headToHead.draws || 0;
+				h2hTotalMeetings += m.headToHead.matchesPlayed;
+				h2hWins += teamWins;
+				h2hLosses += oppWins;
+				h2hDraws += draws;
+				h2h = {
+					played: m.headToHead.matchesPlayed,
+					teamWins,
+					opponentWins: oppWins,
+					draws,
+					label: draws > 0 ? `H2H ${teamWins}–${oppWins}–${draws}` : `H2H ${teamWins}–${oppWins}`,
+				};
+			}
 			return {
 				matchId: m.id,
 				order: m.order,
 				opponentId: oppId,
 				opponentName: nameMap.get(oppId) || `Team #${oppId}`,
 				winPercent: winPct,
+				h2h,
 				synthetic: Boolean(m.synthetic),
 			};
 		});
+
+		const h2hSummary = {
+			hasHistory: h2hTotalMeetings > 0,
+			totalMeetings: h2hTotalMeetings,
+			wins: h2hWins,
+			losses: h2hLosses,
+			draws: h2hDraws,
+		};
+
+		const recentForm = recentFormByTeam.get(teamId)?.recent || [];
 
 		let headline = "";
 		let state = "contending";
@@ -1144,20 +1470,69 @@ export function buildSeasonKnockoutAnalysis({
 			headline = "At least 2 teams are required in the season to play a knockout stage.";
 		} else if (isClinched) {
 			state = "clinched";
-			headline = `${nameMap.get(teamId) || "This team"} has mathematically clinched a Top ${spots} knockout berth (${formatInfo.title}).`;
+			headline = `Clinched a Top ${spots} knockout spot with ${rec.points} pts (${formatSignedNet(rec.netPoints)} NET).`;
 		} else if (isEliminated) {
 			state = "eliminated";
-			headline = `${nameMap.get(teamId) || "This team"} can no longer reach the Top ${spots} knockout places, even by winning all remaining matches.`;
+			headline = `Eliminated — cannot finish inside the Top ${spots} even by winning out.`;
 		} else if (teamRemaining.length === 0) {
 			state = "waiting";
-			headline = `${nameMap.get(teamId) || "This team"} has finished its league matches at ${rec.points} pts (${formatSignedNet(rec.netPoints)} NET) and awaits remaining league results to stay in the Top ${spots}.`;
+			headline = `Finished league play on ${rec.points} pts (${formatSignedNet(rec.netPoints)} NET); awaiting remaining results.`;
 		} else if (safestCombo?.guaranteed) {
-			headline = `Directly qualifies with ${safestCombo.recordLabel} (${safestCombo.finalPoints} pts). Can also stay in contention down to ${easiestCombo.recordLabel} (${easiestCombo.finalPoints} pts) via NET points.`;
+			headline =
+				easiestCombo && easiestCombo.recordLabel !== safestCombo.recordLabel
+					? `Go ${safestCombo.recordLabel} (${safestCombo.finalPoints} pts) to qualify outright, or down to ${easiestCombo.recordLabel} on NET.`
+					: `Go ${safestCombo.recordLabel} (${safestCombo.finalPoints} pts) to qualify outright.`;
 		} else if (easiestCombo) {
-			headline = `Can reach the Top ${spots} with ${qualifyingCombos[0].recordLabel} (${qualifyingCombos[0].finalPoints} pts) ${qualifyingCombos[0].netRequirementText.toLowerCase()}.`;
+			headline = `Needs ${qualifyingCombos[0].recordLabel} (${qualifyingCombos[0].finalPoints} pts) and favorable NET / rival results.`;
 		}
 
 		const teamPlayerStats = playerStrength.byTeam.get(teamId) || null;
+		const avgFixtureWin = fixtures.length
+			? Math.round(fixtures.reduce((acc, f) => acc + f.winPercent, 0) / fixtures.length)
+			: null;
+
+		const factors = [
+			{
+				key: "season_form",
+				label: "Season Standings & Form",
+				active: rec.matchesPlayed > 0,
+				summary:
+					rec.matchesPlayed > 0
+						? `${rec.points} pts · ${formatSignedNet(rec.netPoints)} NET (${rec.wins}W–${rec.draws}D–${rec.losses}L)`
+						: "Awaiting first match",
+				detail: "Weights points per match, NET coin differential, and recent match momentum.",
+			},
+			{
+				key: "h2h",
+				label: "Past Head-to-Head",
+				active: h2hSummary.hasHistory,
+				summary: h2hSummary.hasHistory
+					? `${h2hSummary.wins}W–${h2hSummary.losses}L${h2hSummary.draws ? `–${h2hSummary.draws}D` : ""} vs remaining rivals`
+					: "No prior meetings with remaining rivals",
+				detail: "Uses all-time head-to-head win rate and coin margin across every past season.",
+			},
+			{
+				key: "players",
+				label:
+					playerStrength.seasonsCount > 1
+						? `Player Form (${playerStrength.seasonsCount} Seasons)`
+						: "Player Form",
+				active: Boolean(teamPlayerStats?.players?.length),
+				summary: teamPlayerStats?.players?.length
+					? `Avg impact ${teamPlayerStats.avgImpact >= 0 ? "+" : ""}${teamPlayerStats.avgImpact.toFixed(1)}/match across ${teamPlayerStats.players.length} players`
+					: "No recorded player scorecards yet",
+				detail: playerStrength.note,
+			},
+			{
+				key: "schedule",
+				label: "Remaining Schedule",
+				active: fixtures.length > 0,
+				summary: fixtures.length
+					? `${fixtures.length} left · avg ${avgFixtureWin}% win chance`
+					: "All league matches played",
+				detail: "Simulates remaining league fixtures to estimate Top-" + spots + " and #1 seed odds.",
+			},
+		];
 
 		byTeam.set(teamId, {
 			teamId,
@@ -1183,11 +1558,17 @@ export function buildSeasonKnockoutAnalysis({
 				cutPoints: cutStanding ? cutStanding.points : 0,
 				cutNetPoints: cutStanding ? cutStanding.netPoints : 0,
 			},
+			recentForm,
+			directPath: safestCombo,
+			minimumPath: easiestCombo,
+			h2hSummary,
+			factors,
 			remainingCount: teamRemaining.length,
 			remainingFixtures: fixtures,
 			combinations,
 			qualifyingCombinations: qualifyingCombos,
 			playerStatsAvailable: playerStrength.available,
+			playerStatsSeasonsCount: playerStrength.seasonsCount || 0,
 			playerStatsNote: playerStrength.note,
 			teamPlayerStats,
 		});
@@ -1195,6 +1576,10 @@ export function buildSeasonKnockoutAnalysis({
 
 	return {
 		leagueOpen,
+		predictionsReady,
+		everyTeamPlayedAtLeastOne,
+		teamsPlayedCount,
+		totalTeamsCount: teamIds.length,
 		scheduleGenerated,
 		totalLeagueMatches: leagueMatches.length,
 		playedLeagueMatches: playedCount,
