@@ -4,6 +4,7 @@ import {
 	buildSeasonKnockoutAnalysis,
 	describeKnockoutFormat,
 	isLeagueStageOpen,
+	sortStandings,
 } from "./knockoutPath.js";
 
 test("describeKnockoutFormat returns the three bracket formats based on season team count", () => {
@@ -208,6 +209,16 @@ test("predictionsReady stays false until every team plays at least 1 match", () 
 	assert.equal(partial.everyTeamPlayedAtLeastOne, false);
 	assert.equal(partial.predictionsReady, false);
 
+	const skipped = buildSeasonKnockoutAnalysis({
+		teams,
+		matches: partialMatches,
+		skipWhenNotReady: true,
+	});
+	assert.equal(skipped.predictionsReady, false);
+	assert.equal(skipped.teamsPlayedCount, 2);
+	assert.equal(skipped.totalTeamsCount, 4);
+	assert.equal(skipped.byTeam.size, 0);
+
 	// Now Charlie vs Delta is also played -> every team has played >= 1 match
 	const readyMatches = partialMatches.map((m) =>
 		m.id === 2 ? { ...m, status: 3, outcome: 1, net_points: 2 } : m,
@@ -312,3 +323,89 @@ test("past head-to-head and multi-season player history influence fixture & qual
 	assert.equal(starPlayer.seasons[0].seasonName, "Season 2");
 	assert.equal(starPlayer.seasons[1].seasonName, "Season 1");
 });
+
+test("buildSeasonKnockoutAnalysis accounts for opponent points gained from target team's own losses", () => {
+	// 4 teams -> top 2 qualify for Final.
+	// T1: 4 pts (2 played), T2: 4 pts (2 played), T3: 2 pts (2 played), T4: 0 pts (2 played).
+	// Remaining matches: T1 vs T3, T2 vs T4.
+	// If T1 loses to T3, T3 jumps to 4 pts (tying T1!), and T2 already has 4 pts (>= 4).
+	// Therefore T1 has NOT clinched top 2 on points alone (T2 and T3 can both finish >= 4 pts).
+	const teams = [
+		{ id: 1, name: "Alpha" },
+		{ id: 2, name: "Beta" },
+		{ id: 3, name: "Gamma" },
+		{ id: 4, name: "Delta" },
+	];
+	const standings = [
+		{ team_id: 1, team_name: "Alpha", matches_played: 2, wins: 2, losses: 0, draws: 0, points: 4, net_points: 6 },
+		{ team_id: 2, team_name: "Beta", matches_played: 2, wins: 2, losses: 0, draws: 0, points: 4, net_points: 5 },
+		{ team_id: 3, team_name: "Gamma", matches_played: 2, wins: 1, losses: 1, draws: 0, points: 2, net_points: 1 },
+		{ team_id: 4, team_name: "Delta", matches_played: 2, wins: 0, losses: 2, draws: 0, points: 0, net_points: -12 },
+	];
+	const matches = [
+		{ id: 101, order: 5, team1: 1, team2: 3, category: 1, status: 1, outcome: null, net_points: null },
+		{ id: 102, order: 6, team1: 2, team2: 4, category: 1, status: 1, outcome: null, net_points: null },
+	];
+
+	const analysis = buildSeasonKnockoutAnalysis({ teams, matches, standings, playerStats: [] });
+	const alpha = analysis.byTeam.get(1);
+	assert.ok(alpha);
+	assert.equal(alpha.isClinched, false, "Alpha must NOT be clinched because losing to Gamma puts Gamma on 4 pts");
+
+	// The 0W-0D-1L combo leaves Alpha at 4 pts while Gamma reaches 4 pts and Beta is >= 4 pts,
+	// so 0W-0D-1L is NOT guaranteed outright on points.
+	const lossCombo = alpha.combinations.find((c) => c.wins === 0 && c.draws === 0 && c.losses === 1);
+	assert.ok(lossCombo);
+	assert.equal(lossCombo.guaranteed, false);
+	assert.equal(lossCombo.qualifies, true);
+
+	// The 1W-0D-0L combo puts Alpha at 6 pts; only Beta can reach 6 pts -> guaranteed top 2.
+	const winCombo = alpha.combinations.find((c) => c.wins === 1 && c.draws === 0 && c.losses === 0);
+	assert.ok(winCombo);
+	assert.equal(winCombo.guaranteed, true);
+});
+
+test("buildSeasonKnockoutAnalysis still marks a genuinely clinched team as clinched when losing to bottom rival", () => {
+	// 4 teams -> top 2 qualify for Final.
+	// T1: 6 pts, T2: 4 pts, T3: 2 pts, T4: 0 pts.
+	// Remaining match: T1 vs T4 (T4 can reach at most 2 pts; T3 has no matches left and stays at 2 pts).
+	// Even if T1 loses to T4, only T2 (4 pts) is below 6, so 0 rivals can reach 6 pts -> T1 IS clinched!
+	const teams = [
+		{ id: 1, name: "Alpha" },
+		{ id: 2, name: "Beta" },
+		{ id: 3, name: "Gamma" },
+		{ id: 4, name: "Delta" },
+	];
+	const standings = [
+		{ team_id: 1, team_name: "Alpha", matches_played: 3, wins: 3, losses: 0, draws: 0, points: 6, net_points: 10 },
+		{ team_id: 2, team_name: "Beta", matches_played: 4, wins: 2, losses: 2, draws: 0, points: 4, net_points: 2 },
+		{ team_id: 3, team_name: "Gamma", matches_played: 4, wins: 1, losses: 3, draws: 0, points: 2, net_points: -4 },
+		{ team_id: 4, team_name: "Delta", matches_played: 3, wins: 0, losses: 3, draws: 0, points: 0, net_points: -8 },
+	];
+	const matches = [
+		{ id: 201, order: 7, team1: 1, team2: 4, category: 1, status: 1, outcome: null, net_points: null },
+	];
+
+	const analysis = buildSeasonKnockoutAnalysis({ teams, matches, standings, playerStats: [] });
+	const alpha = analysis.byTeam.get(1);
+	assert.ok(alpha);
+	assert.equal(alpha.isClinched, true);
+	assert.equal(alpha.probability, 100);
+});
+
+test("sortStandings respects headToHeadWins fallback when per-match winsVs maps are empty", () => {
+	// T2 and T3 are tied on points (4) and netPoints (2), but T3 has headToHeadWins: 1 vs T2's 0.
+	const records = new Map([
+		[1, { teamId: 1, points: 6, netPoints: 10, headToHeadWins: 0, goldenStrikeWins: 0, winsVs: new Map() }],
+		[2, { teamId: 2, points: 4, netPoints: 2, headToHeadWins: 0, goldenStrikeWins: 0, winsVs: new Map() }],
+		[3, { teamId: 3, points: 4, netPoints: 2, headToHeadWins: 1, goldenStrikeWins: 0, winsVs: new Map() }],
+		[4, { teamId: 4, points: 0, netPoints: -14, headToHeadWins: 0, goldenStrikeWins: 0, winsVs: new Map() }],
+	]);
+
+	const ranked = sortStandings(records);
+	assert.deepEqual(
+		ranked.map((r) => r.teamId),
+		[1, 3, 2, 4],
+	);
+});
+

@@ -35,8 +35,8 @@
 					</p>
 					<p>
 						Every match is played for {{ regulationMinutes }} minutes of regulation time, with a 15-second shot clock.
-						{{ leagueQueenSentence }} A league match can finish tied. A final or
-						eliminator that is still tied after {{ extraMinutes }} extra minutes, or a tie for a knockout place, is
+						{{ leagueQueenSentence }} A league match can finish tied. A knockout match
+						(Final, Eliminator, Qualifier 1, or Qualifier 2) that is still tied after {{ extraMinutes }} extra minutes, or a tie for a knockout place, is
 						decided by Golden Strike.
 					</p>
 					<p>
@@ -57,7 +57,7 @@
 							team reaches 9 coins, and also when the clock expires.
 						</li>
 						<li>
-							<b>Extra Time (Only in Final / Eliminator):</b> {{ extraMinutes }} minutes extra are given.
+							<b>Extra Time (Knockout Matches Only — Final, Eliminator, Qualifier 1 &amp; Qualifier 2):</b> {{ extraMinutes }} minutes extra are given if scores are level after regulation.
 						</li>
 						<li>
 							<b>Queen:</b> {{ leagueQueenSentence }}
@@ -159,12 +159,13 @@
 					<p>After the league stage, these tie-breakers separate teams tied for a knockout place.</p>
 					<ul>
 						<li>
-							<b>Eliminator:</b> When more than four teams are playing, they decide teams tied for #1,
-							#2, and #3.
+							<b>Four or fewer teams:</b> They decide the #1 and #2 ranking for the Final.
 						</li>
 						<li>
-							<b>Final:</b> When four or fewer teams are playing, they decide the #1 and #2 ranking
-							for the final.
+							<b>Five to seven teams:</b> They decide teams tied for #1 (direct Final), #2, and #3 (Eliminator).
+						</li>
+						<li>
+							<b>Eight or more teams:</b> They decide teams tied for #1, #2 (Qualifier 1), #3, and #4 (Eliminator).
 						</li>
 					</ul>
 					<p>Teams on the same points are separated in this order:</p>
@@ -183,12 +184,12 @@
 						between those teams and assigns the place from that result.
 					</p>
 
-					<h3>Final / Eliminator Ties</h3>
+					<h3>Knockout Match Ties</h3>
 					<p>
-						If the final or the eliminator is tied after {{ regulationMinutes }} minutes, with the same number of white and
+						If any knockout match (Final, Eliminator, Qualifier 1, or Qualifier 2) is tied after {{ regulationMinutes }} minutes, with the same number of white and
 						black coins left, {{ extraMinutes }} more minutes are played. If the match is still tied after that extra
 						time, it goes to a Golden Strike in the same match. These matches do not share 1 point. The
-						winner of that Golden Strike takes the knockout place.
+						winner of that Golden Strike wins the knockout match.
 					</p>
 				</section>
 

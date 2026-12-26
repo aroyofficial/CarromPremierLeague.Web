@@ -137,8 +137,10 @@ import { areas } from "@/utils/realtimeRules";
 import { settlePageLoader } from "@/utils/common";
 import { useAdminLive } from "@/utils/useLive";
 import { teamsWithRoom, unassignedPlayers } from "@/utils/rosterAssign";
+import { useRosterStore } from "@/store/rosterStore";
 
 const { Permission, can } = usePermissions();
+const rosterStore = useRosterStore();
 const canManage = computed(() => can(Permission.ROSTERS_MANAGE));
 
 const seasons = ref([]);
@@ -218,6 +220,7 @@ const assign = async () => {
 	);
 	saving.value = false;
 	if (ok) {
+		rosterStore.invalidateSeason(seasonId.value);
 		assignForm.player_id = null;
 		await loadSeason();
 	}
@@ -229,7 +232,10 @@ const removePlayer = async (player, team) => {
 		() => adminApi.rosters.remove({ season_id: seasonId.value, player_id: player.player_id }),
 		"Player removed from roster",
 	);
-	if (ok) await loadSeason();
+	if (ok) {
+		rosterStore.invalidateSeason(seasonId.value);
+		await loadSeason();
+	}
 };
 
 useAdminLive(

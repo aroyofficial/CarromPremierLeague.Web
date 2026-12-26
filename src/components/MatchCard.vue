@@ -1854,9 +1854,16 @@ const surrenderTeam = async (teamId) => {
 	const otherId = teamId === props.match.team1 ? props.match.team2 : props.match.team1;
 	const giverName = getTeam(teamId)?.name || teamLabel(teamId) || "This team";
 	const otherName = getTeam(otherId)?.name || teamLabel(otherId) || "The other team";
+	const isLeague = props.match.category === 1;
+	const confirmText = isLeague
+		? `${giverName} surrenders. The match will not be played and ${otherName} receives 2 points.`
+		: `${giverName} surrenders. The match will not be played and ${otherName} wins the match.`;
+	const successText = isLeague
+		? `${giverName} surrendered. ${otherName} is awarded 2 points.`
+		: `${giverName} surrendered. ${otherName} wins the match.`;
 	try {
 		await ElMessageBox.confirm(
-			`${giverName} surrenders. The match will not be played and ${otherName} receives 2 points.`,
+			confirmText,
 			"Record a surrender?",
 			{ confirmButtonText: "Surrender", cancelButtonText: "Cancel", type: "warning" },
 		);
@@ -1871,7 +1878,7 @@ const surrenderTeam = async (teamId) => {
 		syncMatchCardFromApi(updated);
 		await matchStore.fetchMatches(props.match.season_id);
 		showMatchManagementDialog.value = false;
-		notify.success(`${giverName} surrendered. ${otherName} is awarded 2 points.`);
+		notify.success(successText);
 	} catch (error) {
 		console.error("Failed to record the surrender", error);
 		notify.error(apiMessage(error, "The surrender could not be saved."));

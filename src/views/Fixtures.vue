@@ -352,9 +352,7 @@ const fetchMatches = async (options) => {
 		const [, teamsRes] = await Promise.all([
 			matchStore.fetchMatches(season),
 			seasonService.getTeams(season),
-			quiet || !rosterStore.teams.has(season)
-				? rosterStore.fetchTeamDetails(season)
-				: Promise.resolve(),
+			rosterStore.fetchTeamDetails(season),
 		]);
 		if (season !== fixtureFilter.value.season) return;
 		seasonTeams.value = teamsRes?.data || [];

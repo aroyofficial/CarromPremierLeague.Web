@@ -319,9 +319,15 @@ export function sortStandings(recordsMap) {
 		if (cluster.length > 1) {
 			let h2hA = 0;
 			let h2hB = 0;
-			for (const otherId of cluster) {
-				if (otherId !== a.teamId) h2hA += a.winsVs?.get(otherId) || 0;
-				if (otherId !== b.teamId) h2hB += b.winsVs?.get(otherId) || 0;
+			const hasMatchWins = (a.winsVs?.size || 0) > 0 || (b.winsVs?.size || 0) > 0;
+			if (hasMatchWins) {
+				for (const otherId of cluster) {
+					if (otherId !== a.teamId) h2hA += a.winsVs?.get(otherId) || 0;
+					if (otherId !== b.teamId) h2hB += b.winsVs?.get(otherId) || 0;
+				}
+			} else {
+				h2hA = a.headToHeadWins || 0;
+				h2hB = b.headToHeadWins || 0;
 			}
 			if (h2hB !== h2hA) return h2hB - h2hA;
 		}
@@ -381,6 +387,9 @@ function analyzePointsTarget({
 	teamIds,
 	baseRecords,
 	otherMatches,
+	teamRemaining = [],
+	losses = 0,
+	draws = 0,
 	nameMap,
 }) {
 	const otherTeamIds = teamIds.filter((id) => id !== targetTeamId);
@@ -408,15 +417,97 @@ function analyzePointsTarget({
 		}
 	}
 
+	// Account for points opponents in `teamRemaining` MUST earn when `targetTeamId` loses (+2) or draws (+1).
+	const oppSlots = teamRemaining
+		.map((m) => (m.team1Id === targetTeamId ? m.team2Id : m.team1Id))
+		.filter((id) => basePts.has(id));
+
+	// 1. Worst-case opponent point allocation (for `guaranteedOnPoints`):
+	//    Assign `losses` (+2) and `draws` (+1) to opponents that can be pushed to >= targetFinalPoints.
+	const worstMaxPts = new Map(maxPossiblePts);
+	if (losses > 0 || draws > 0) {
+		if (losses >= oppSlots.length) {
+			for (const oppId of oppSlots) {
+				worstMaxPts.set(oppId, worstMaxPts.get(oppId) + WIN_POINTS);
+			}
+		} else {
+			let remLosses = losses;
+			let remDraws = draws;
+			const meetingsByOpp = new Map();
+			for (const oppId of oppSlots) {
+				meetingsByOpp.set(oppId, (meetingsByOpp.get(oppId) || 0) + 1);
+			}
+			// Prioritize opponents currently below targetFinalPoints with the smallest gap to reach it
+			const candidates = [...meetingsByOpp.entries()]
+				.map(([oppId, meetings]) => ({
+					oppId,
+					meetings,
+					gap: targetFinalPoints - worstMaxPts.get(oppId),
+				}))
+				.filter((c) => c.gap > 0)
+				.sort((a, b) => a.gap - b.gap);
+
+			for (const cand of candidates) {
+				let slotsLeft = cand.meetings;
+				let gained = 0;
+				while (slotsLeft > 0 && gained < cand.gap && (remLosses > 0 || remDraws > 0)) {
+					if (cand.gap - gained === 1 && remDraws > 0) {
+						remDraws -= 1;
+						gained += DRAW_POINTS;
+						slotsLeft -= 1;
+					} else if (remLosses > 0) {
+						remLosses -= 1;
+						gained += WIN_POINTS;
+						slotsLeft -= 1;
+					} else if (remDraws > 0) {
+						remDraws -= 1;
+						gained += DRAW_POINTS;
+						slotsLeft -= 1;
+					}
+				}
+				worstMaxPts.set(cand.oppId, worstMaxPts.get(cand.oppId) + gained);
+			}
+		}
+	}
+
+	// 2. Best-case opponent point allocation (for `possible`, `possibleOutright`, `minNetRequired`):
+	//    Assign mandatory `losses` (+2, +1 min NET) and `draws` (+1) to opponents that hurt `targetTeamId` the least
+	//    (first those already strictly above `targetFinalPoints`, then those farthest below `targetFinalPoints`).
+	const bestBasePts = new Map(basePts);
+	const bestBaseNet = new Map(baseNet);
+	if ((losses > 0 || draws > 0) && oppSlots.length > 0) {
+		const orderedSlots = [...oppSlots].sort((a, b) => {
+			const pa = bestBasePts.get(a);
+			const pb = bestBasePts.get(b);
+			const aAbove = pa > targetFinalPoints ? 0 : 1;
+			const bAbove = pb > targetFinalPoints ? 0 : 1;
+			if (aAbove !== bAbove) return aAbove - bAbove;
+			if (pa !== pb) return pa - pb;
+			return bestBaseNet.get(a) - bestBaseNet.get(b);
+		});
+		let remLosses = losses;
+		let remDraws = draws;
+		for (const oppId of orderedSlots) {
+			if (remLosses > 0) {
+				remLosses -= 1;
+				bestBasePts.set(oppId, bestBasePts.get(oppId) + WIN_POINTS);
+				bestBaseNet.set(oppId, bestBaseNet.get(oppId) + 1);
+			} else if (remDraws > 0) {
+				remDraws -= 1;
+				bestBasePts.set(oppId, bestBasePts.get(oppId) + DRAW_POINTS);
+			}
+		}
+	}
+
 	// Teams that ALREADY have strictly more points than targetFinalPoints:
 	let alreadyStrictlyAbove = 0;
 	// Teams that can reach >= targetFinalPoints in the worst case:
 	let canReachOrBeat = 0;
 	for (const id of otherTeamIds) {
-		if (basePts.get(id) > targetFinalPoints) {
+		if (bestBasePts.get(id) > targetFinalPoints) {
 			alreadyStrictlyAbove += 1;
 		}
-		if (maxPossiblePts.get(id) >= targetFinalPoints) {
+		if (worstMaxPts.get(id) >= targetFinalPoints) {
 			canReachOrBeat += 1;
 		}
 	}
@@ -435,15 +526,9 @@ function analyzePointsTarget({
 		};
 	}
 
-	// Exact search when otherMatches is small (<= 11 -> at most 3^11 = 177k, or pruned branching),
-	// and fast greedy/beam search otherwise.
-	// We want to find the outcome of `otherMatches` that minimizes:
-	//   1) `strictlyAbove` = count of rivals with pts > targetFinalPoints ( plus rivals with pts == targetFinalPoints whose minimum possible net > targetMaxNet )
-	//   2) `atOrAbove` = count of rivals with pts >= targetFinalPoints
-	//   3) among rivals tied at `targetFinalPoints`, the `(spots - strictlyAbove)`-th highest rival net points (minimized so targetTeamId has the easiest net-points target).
-
-	const pts = new Map(basePts);
-	const net = new Map(baseNet);
+	// Exact search when otherMatches is small (<= 6), and fast greedy heuristic otherwise.
+	const pts = new Map(bestBasePts);
+	const net = new Map(bestBaseNet);
 
 	const evaluateBoard = () => {
 		let strictlyAbove = 0;
@@ -1237,6 +1322,7 @@ export function buildSeasonKnockoutAnalysis({
 	rosterByTeam = new Map(),
 	currentSeasonId = null,
 	seasonStatus = null,
+	skipWhenNotReady = false,
 } = {}) {
 	const explicitIds = (teams || []).map((t) => Number(t?.id ?? t?.team_id)).filter((id) => Number.isFinite(id) && id > 0);
 	const teamIds = normalizeTeamIds(standings, matches, explicitIds);
@@ -1261,6 +1347,33 @@ export function buildSeasonKnockoutAnalysis({
 	const everyTeamPlayedAtLeastOne = teamIds.length >= 2 && teamsPlayedCount === teamIds.length;
 	const spots = formatInfo.spots;
 	const predictionsReady = Boolean(leagueOpen && spots > 0 && everyTeamPlayedAtLeastOne);
+
+	if (skipWhenNotReady && !predictionsReady) {
+		return {
+			leagueOpen,
+			predictionsReady: false,
+			everyTeamPlayedAtLeastOne,
+			teamsPlayedCount,
+			totalTeamsCount: teamIds.length,
+			scheduleGenerated,
+			totalLeagueMatches: leagueMatches.length,
+			playedLeagueMatches: playedCount,
+			remainingLeagueMatches: remainingMatches.length,
+			format: formatInfo,
+			standings: currentOrdered.map((r, idx) => ({
+				rank: idx + 1,
+				teamId: r.teamId,
+				teamName: nameMap.get(r.teamId) || `Team #${r.teamId}`,
+				matchesPlayed: r.matchesPlayed,
+				wins: r.wins,
+				draws: r.draws,
+				losses: r.losses,
+				points: r.points,
+				netPoints: r.netPoints,
+			})),
+			byTeam: new Map(),
+		};
+	}
 
 	const playerStrength = evaluatePlayerStatsStrength(
 		playerStats,
@@ -1315,6 +1428,9 @@ export function buildSeasonKnockoutAnalysis({
 					teamIds,
 					baseRecords,
 					otherMatches,
+					teamRemaining,
+					losses,
+					draws,
 					nameMap,
 				});
 
@@ -1373,6 +1489,9 @@ export function buildSeasonKnockoutAnalysis({
 					teamIds,
 					baseRecords,
 					otherMatches,
+					teamRemaining,
+					losses: remCount,
+					draws: 0,
 					nameMap,
 				})
 			: { guaranteed: false };

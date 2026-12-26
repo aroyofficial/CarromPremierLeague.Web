@@ -17,5 +17,13 @@ export const useRosterStore = defineStore("roster", {
 				this.loading = false;
 			}
 		},
+		invalidateSeason(seasonId) {
+			if (seasonId == null) {
+				this.teams.clear();
+				return;
+			}
+			this.teams.delete(seasonId);
+			this.teams.delete(Number(seasonId));
+		},
 	},
 });

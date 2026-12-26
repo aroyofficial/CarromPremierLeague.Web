@@ -550,6 +550,7 @@ const seasonMatches = ref([]);
 const seasonPlayerStats = ref([]);
 const seasonHistoryStats = ref([]);
 const seasonTableStatus = ref(null);
+const knockoutContextLoaded = ref(false);
 const championSeasonsByTeamId = ref(new Map());
 
 const knockoutDialogVisible = ref(false);
@@ -559,6 +560,10 @@ const showAllScenarios = ref(false);
 const showFormatDetails = ref(false);
 
 let rosterRequest = 0;
+let liveRefreshInFlight = false;
+let lastPlayerStatsSignature = "";
+let cachedChampionKey = "";
+let cachedChampionMap = null;
 const dropdownPopperOptions = ref({
 	placement: "bottom-start",
 	modifiers: [
@@ -572,7 +577,7 @@ const dropdownPopperOptions = ref({
 const rosterByTeamId = computed(() => {
 	const map = new Map();
 	for (const teamHistory of seasonRosters.value || []) {
-		map.set(teamHistory.team_id, teamHistory.players || []);
+		map.set(Number(teamHistory.team_id), teamHistory.players || []);
 	}
 	return map;
 });
@@ -603,16 +608,18 @@ const knockoutAnalysis = computed(() =>
 		rosterByTeam: rosterByTeamId.value,
 		currentSeasonId: selectedSeason.value,
 		seasonStatus: isSeasonFinished(selectedSeasonObj.value) ? 3 : seasonTableStatus.value,
+		skipWhenNotReady: true,
 	}),
 );
 
 const showKnockoutPredictor = computed(() =>
-	Boolean(selectedSeason.value && knockoutAnalysis.value.predictionsReady),
+	Boolean(selectedSeason.value && knockoutContextLoaded.value && knockoutAnalysis.value.predictionsReady),
 );
 
 const showWaitingUnlockStrip = computed(() =>
 	Boolean(
 		selectedSeason.value &&
+			knockoutContextLoaded.value &&
 			knockoutAnalysis.value.leagueOpen &&
 			knockoutAnalysis.value.format.spots > 0 &&
 			!knockoutAnalysis.value.predictionsReady,
@@ -743,7 +750,7 @@ const minimumPathSub = (analysis) => {
 	return `${analysis.minimumPath.finalPoints} pts · On NET`;
 };
 
-const getTeamPlayers = (teamId) => rosterByTeamId.value.get(teamId) || [];
+const getTeamPlayers = (teamId) => rosterByTeamId.value.get(Number(teamId)) || [];
 
 const getPlayerAvatar = (teamId, playerId) => {
 	const roster = getTeamPlayers(Number(teamId));
@@ -784,61 +791,73 @@ const orderedHistorySeasons = (currentSeasonId) => {
 	return eligible;
 };
 
-const fetchRosterForSeason = async (options) => {
-	const quiet = Boolean(options && options.quiet);
-	if (!selectedSeason.value) {
-		seasonTeams.value = [];
-		seasonRosters.value = [];
-		seasonStandings.value = [];
-		seasonMatches.value = [];
-		seasonPlayerStats.value = [];
-		seasonHistoryStats.value = [];
+const fetchKnockoutContext = async (seasonId, requestId, quiet) => {
+	const seasonObj = (seasons.value || []).find((s) => Number(s.id) === Number(seasonId)) || null;
+	if (isSeasonFinished(seasonObj)) {
+		if (requestId === rosterRequest) {
+			seasonStandings.value = [];
+			seasonMatches.value = [];
+			seasonPlayerStats.value = [];
+			seasonHistoryStats.value = [];
+			seasonTableStatus.value = 3;
+			knockoutContextLoaded.value = true;
+		}
 		return;
 	}
 
-	const requestId = ++rosterRequest;
-	if (!quiet) {
-		loading.value = true;
-		showFormatDetails.value = false;
-	}
-	const seasonId = selectedSeason.value;
-	const historySeasons = orderedHistorySeasons(seasonId);
-
 	try {
-		seasonStore.setSeason(seasonId);
-		const [teamsRes, rosterRes, tableRes, scheduleRes, ...historyStatsRes] = await Promise.allSettled([
-			seasonService.getTeams(seasonId),
-			quiet || !rosterStore.teams.has(seasonId)
-				? rosterStore.fetchTeamDetails(seasonId)
-				: Promise.resolve(),
-			seasonService.getLeagueTable(seasonId),
+		const tableRes = await seasonService.getLeagueTable(seasonId);
+		if (requestId !== rosterRequest) return;
+
+		const tableData = tableRes?.data || {};
+		const standings = tableData.standings || [];
+		const status = tableData.season_status ?? null;
+		seasonStandings.value = standings;
+		seasonTableStatus.value = status;
+
+		const teamIds = new Set(
+			(seasonTeams.value || [])
+				.map((t) => Number(t?.team_id ?? t?.id))
+				.filter((id) => Number.isFinite(id) && id > 0),
+		);
+		standings.forEach((row) => {
+			const id = Number(row?.team_id);
+			if (Number.isFinite(id) && id > 0) teamIds.add(id);
+		});
+
+		const playedByTeam = new Map(
+			standings.map((row) => [Number(row?.team_id), Number(row?.matches_played ?? 0)]),
+		);
+		const totalTeams = teamIds.size;
+		const teamsWithMatch = [...teamIds].filter((id) => (playedByTeam.get(id) || 0) >= 1).length;
+		const allPlayedAtLeastOne = totalTeams >= 2 && teamsWithMatch === totalTeams;
+		const leagueStillOpen = Number(status) !== 3;
+
+		// Skip heavy schedule & multi-season player stats calls until every team has played >= 1 match.
+		if (!leagueStillOpen || !allPlayedAtLeastOne) {
+			seasonMatches.value = [];
+			seasonPlayerStats.value = [];
+			seasonHistoryStats.value = [];
+			knockoutContextLoaded.value = true;
+			return;
+		}
+
+		const playedSum = standings.reduce((acc, row) => acc + Number(row?.matches_played ?? 0), 0);
+		const playerStatsSignature = `${seasonId}:${playedSum}`;
+		const shouldRefreshCurrentStats =
+			!statsStore.playerStats.has(seasonId) || lastPlayerStatsSignature !== playerStatsSignature;
+
+		const historySeasons = orderedHistorySeasons(seasonId);
+		const [scheduleRes, ...historyStatsRes] = await Promise.allSettled([
 			seasonService.getSchedule(seasonId),
 			...historySeasons.map((s) =>
-				statsStore.fetchSeasonPlayerStats(s.id, Number(s.id) === Number(seasonId)),
+				statsStore.fetchSeasonPlayerStats(
+					s.id,
+					Number(s.id) === Number(seasonId) && shouldRefreshCurrentStats,
+				),
 			),
 		]);
 		if (requestId !== rosterRequest) return;
-
-		if (teamsRes.status === "fulfilled") {
-			seasonTeams.value = teamsRes.value?.data || [];
-		} else if (!quiet) {
-			seasonTeams.value = [];
-		}
-
-		if (rosterRes.status === "fulfilled") {
-			seasonRosters.value = rosterStore.teams.get(seasonId) || [];
-		} else if (!quiet) {
-			seasonRosters.value = [];
-		}
-
-		if (tableRes.status === "fulfilled") {
-			const tableData = tableRes.value?.data || {};
-			seasonStandings.value = tableData.standings || [];
-			seasonTableStatus.value = tableData.season_status ?? null;
-		} else if (!quiet) {
-			seasonStandings.value = [];
-			seasonTableStatus.value = null;
-		}
 
 		if (scheduleRes.status === "fulfilled") {
 			seasonMatches.value = scheduleRes.value?.data?.matches || [];
@@ -863,27 +882,89 @@ const fetchRosterForSeason = async (options) => {
 				}
 			}
 		}
+		lastPlayerStatsSignature = playerStatsSignature;
 		seasonHistoryStats.value = history;
 		seasonPlayerStats.value = currentPlayers;
+		knockoutContextLoaded.value = true;
 	} catch (error) {
-		console.error("Failed to fetch team rosters and knockout context", error);
+		console.error("Failed to fetch knockout context", error);
 		if (!quiet && requestId === rosterRequest) {
-			seasonTeams.value = [];
-			seasonRosters.value = [];
 			seasonStandings.value = [];
 			seasonMatches.value = [];
 			seasonPlayerStats.value = [];
 			seasonHistoryStats.value = [];
+			knockoutContextLoaded.value = true;
+		}
+	}
+};
+
+const fetchRosterForSeason = async (options) => {
+	const quiet = Boolean(options && options.quiet);
+	if (!selectedSeason.value) {
+		seasonTeams.value = [];
+		seasonRosters.value = [];
+		seasonStandings.value = [];
+		seasonMatches.value = [];
+		seasonPlayerStats.value = [];
+		seasonHistoryStats.value = [];
+		knockoutContextLoaded.value = false;
+		return;
+	}
+
+	const requestId = ++rosterRequest;
+	if (!quiet) {
+		loading.value = true;
+		showFormatDetails.value = false;
+		knockoutContextLoaded.value = false;
+	}
+	const seasonId = selectedSeason.value;
+
+	try {
+		seasonStore.setSeason(seasonId);
+		// Phase 1: Only the 2 fast endpoints needed to render team cards & rosters immediately.
+		const [teamsRes, rosterRes] = await Promise.allSettled([
+			seasonService.getTeams(seasonId),
+			rosterStore.fetchTeamDetails(seasonId),
+		]);
+		if (requestId !== rosterRequest) return;
+
+		if (teamsRes.status === "fulfilled") {
+			seasonTeams.value = teamsRes.value?.data || [];
+		} else if (!quiet) {
+			seasonTeams.value = [];
+		}
+
+		if (rosterRes.status === "fulfilled") {
+			seasonRosters.value = rosterStore.teams.get(seasonId) || [];
+		} else if (!quiet) {
+			seasonRosters.value = [];
+		}
+	} catch (error) {
+		console.error("Failed to fetch team rosters", error);
+		if (!quiet && requestId === rosterRequest) {
+			seasonTeams.value = [];
+			seasonRosters.value = [];
 		}
 	} finally {
 		if (!quiet && requestId === rosterRequest) loading.value = false;
 	}
+
+	if (requestId !== rosterRequest) return;
+	// Phase 2: Load knockout context in the background so initial render & page loader never stall.
+	const contextTask = fetchKnockoutContext(seasonId, requestId, quiet);
+	if (quiet) await contextTask;
 };
 
 const fetchChampionCounts = async () => {
 	const completedSeasons = (seasonStore.seasons || []).filter(isSeasonFinished);
 	if (completedSeasons.length === 0) {
 		championSeasonsByTeamId.value = new Map();
+		return;
+	}
+
+	const cacheKey = completedSeasons.map((s) => s.id).sort((a, b) => a - b).join(",");
+	if (cachedChampionMap && cachedChampionKey === cacheKey) {
+		championSeasonsByTeamId.value = cachedChampionMap;
 		return;
 	}
 
@@ -906,12 +987,25 @@ const fetchChampionCounts = async () => {
 		championSeasons.set(winnerId, [...wonSeasons, seasonName]);
 	}
 
+	cachedChampionKey = cacheKey;
+	cachedChampionMap = championSeasons;
 	championSeasonsByTeamId.value = championSeasons;
 };
 
-useLive(() => Promise.all([fetchRosterForSeason({ quiet: true }), fetchChampionCounts()]), {
-	areas: areas.teams,
-});
+useLive(
+	async () => {
+		if (liveRefreshInFlight || loading.value) return;
+		liveRefreshInFlight = true;
+		try {
+			await fetchRosterForSeason({ quiet: true });
+		} finally {
+			liveRefreshInFlight = false;
+		}
+	},
+	{
+		areas: areas.teams,
+	},
+);
 
 watch(
 	() => seasonStore.visibleSeasons,
@@ -924,7 +1018,9 @@ onMounted(() =>
 	settlePageLoader(async () => {
 		seasons.value = seasonStore.visibleSeasons;
 		selectedSeason.value = seasonStore.selectedSeason;
-		await Promise.all([fetchRosterForSeason(), fetchChampionCounts()]);
+		// Load trophies in background (cached once per session) without blocking initial teams render.
+		fetchChampionCounts();
+		await fetchRosterForSeason();
 	}),
 );
 </script>

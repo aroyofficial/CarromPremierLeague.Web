@@ -171,8 +171,10 @@ import { DEFAULT_ROUNDS, MAX_ROUNDS, clampRounds, leagueMatchCount, roundsWords,
 const isPhone = useIsPhone();
 const { Permission, can, canAny } = usePermissions();
 import { useSeasonStore } from "@/store/seasonStore";
+import { useRosterStore } from "@/store/rosterStore";
 
 const seasonStore = useSeasonStore();
+const rosterStore = useRosterStore();
 
 const seasons = ref([]);
 const teams = ref([]);
@@ -361,6 +363,7 @@ const addTeam = async () => {
 	);
 	teamsSaving.value = false;
 	if (ok) {
+		rosterStore.invalidateSeason(teamsSeason.value?.id);
 		seasonTeams.value = unwrap(result) || [];
 		if (teamsSeason.value) {
 			const current = seasonFacts.value[teamsSeason.value.id] || { teams: 0, matches: 0 };
@@ -379,7 +382,10 @@ const removeTeam = async (team) => {
 		() => adminApi.seasons.removeTeam(teamsSeason.value.id, team.team_id),
 		"Team removed from season",
 	);
-	if (ok) await loadSeasonTeams();
+	if (ok) {
+		rosterStore.invalidateSeason(teamsSeason.value?.id);
+		await loadSeasonTeams();
+	}
 };
 
 useAdminLive(

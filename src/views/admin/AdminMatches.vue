@@ -358,8 +358,15 @@ const surrender = async (match, teamId) => {
 	const otherId = teamId === match.team1 ? match.team2 : match.team1;
 	const giver = teamName(teamId);
 	const other = teamName(otherId);
+	const isLeague = match.category === 1;
+	const confirmText = isLeague
+		? `${giver} surrenders. The match will not be played and ${other} receives 2 points.`
+		: `${giver} surrenders. The match will not be played and ${other} wins the match.`;
+	const successText = isLeague
+		? `${giver} surrendered. ${other} is awarded 2 points.`
+		: `${giver} surrendered. ${other} wins the match.`;
 	const confirmed = await ElMessageBox.confirm(
-		`${giver} surrenders. The match will not be played and ${other} receives 2 points.`,
+		confirmText,
 		"Record a surrender?",
 		{ confirmButtonText: "Surrender", cancelButtonText: "Cancel", type: "warning" },
 	)
@@ -368,7 +375,7 @@ const surrender = async (match, teamId) => {
 	if (!confirmed) return;
 	const { ok } = await runAction(
 		() => adminApi.matches.surrender(match.id, teamId),
-		`${giver} surrendered. ${other} is awarded 2 points.`,
+		successText,
 	);
 	if (ok) await loadSeason();
 };
