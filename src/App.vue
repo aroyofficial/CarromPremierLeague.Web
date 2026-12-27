@@ -135,14 +135,13 @@ const leaveForLogin = (message) => {
 	if (!authStore.token && !authToken.get()) return;
 	leaving = true;
 	clearClock();
-	const admin = isAdminRoute.value;
 	const redirect = route.fullPath;
 	const widget = isWidgetRoute.value;
 	authStore.signInNotice = sessionExpiredMessage(message);
 	// Drop the local session first so a slow logout cannot leave the console on screen.
 	const ending = authStore.logout();
 	if (!widget && route.path !== Routes.LOGIN) {
-		router.replace({ path: Routes.LOGIN, query: admin ? { redirect } : {} }).catch(() => undefined);
+		router.replace({ path: Routes.LOGIN, query: redirect && redirect !== Routes.LOGIN ? { redirect } : {} }).catch(() => undefined);
 	}
 	Promise.resolve(ending).finally(() => {
 		leaving = false;

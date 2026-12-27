@@ -626,7 +626,9 @@ import {
 import { ElMessageBox } from "element-plus";
 import { notify } from "@/utils/notify";
 import { resultLine } from "@/utils/widgetScore";
+import { authService } from "@/services/authService";
 import { matchService } from "@/services/matchService";
+import { computeRestoredClock } from "@/utils/regulationTime";
 import { startBlockedUntilScheduledDay } from "@/utils/scheduledStart";
 import { useSettingsStore } from "@/store/settingsStore";
 import { applyQueenCoin, countedQueenTeam, leagueQueenSentence, queenCoverRequired, queenInLeague } from "@/utils/queenRules";
@@ -814,6 +816,15 @@ const onLineupCancel = () => {
 	settleLineupDialog(false);
 };
 
+const LIVE_SESSION_KEEPALIVE_MS = 2 * 60 * 1000;
+let sessionKeepAlive = null;
+const stopSessionKeepAlive = () => {
+	if (sessionKeepAlive) {
+		clearInterval(sessionKeepAlive);
+		sessionKeepAlive = null;
+	}
+};
+
 watch(showMatchManager, (open) => {
 	document.querySelector("span.el-dialog__title")?.classList.toggle("ms-4");
 	stopClockTick();
@@ -823,6 +834,20 @@ watch(showMatchManager, (open) => {
 		clockNow.value = Date.now();
 	}, 250);
 });
+
+// Keep the 5-minute idle session alive while a scorer actively has a live match open,
+// even during long quiet stretches with no score changes.
+watch(
+	() => Boolean(showMatchManager.value && live.value && matchStarted.value && !editingResult.value && authStore.token),
+	(active) => {
+		stopSessionKeepAlive();
+		if (!active) return;
+		sessionKeepAlive = setInterval(() => {
+			authService.me().catch(() => undefined);
+		}, LIVE_SESSION_KEEPALIVE_MS);
+	},
+	{ immediate: true },
+);
 
 const clearMatchTimeouts = () => {
 	if (startMatchTimeoutId.value) {
@@ -1807,47 +1832,53 @@ const showResumeBtn = () =>
 // The clock always comes from the start time stored on the server, so it keeps running while nobody has the page open.
 const restoreClock = () => {
 	const now = dayjs().valueOf();
-	const regulationStartedAt = props.match.started_at ? dayjs(props.match.started_at).valueOf() : now;
-	const extraStartedAt = props.match.extra_started_at ? dayjs(props.match.extra_started_at).valueOf() : null;
-	const regulationEnd = regulationStartedAt + regulationSeconds() * 1000;
+	const startedAtMs = props.match.started_at ? dayjs(props.match.started_at).valueOf() : now;
+	const extraStartedAtMs = props.match.extra_started_at ? dayjs(props.match.extra_started_at).valueOf() : null;
+	const state = computeRestoredClock({
+		startedAtMs,
+		extraStartedAtMs,
+		regulationSec: regulationSeconds(),
+		extraSec: extraSeconds(),
+		isGoldenStrike: isGoldenStrikeCategory(props.match.category),
+		nowMs: now,
+	});
+
 	timerPaused.value = false;
 	pausedTimerSeconds.value = 0;
+	showSaveBtn.value = false;
+	extraTimeDeclined.value = false;
+	goldenStrikeDeclined.value = false;
+	goldenStrikeTaken.value = Boolean(props.match.golden_strike);
+	askedFromFinish.value = false;
 
-	if (isGoldenStrikeCategory(props.match.category)) {
-		live.value = false;
-		timerFrozenAtZero.value = true;
-		enableFinishBtn.value = true;
+	live.value = state.live;
+	regulationTimer.value = state.targetMs;
+	regulationTimeExhausted.value = state.regulationTimeExhausted;
+	extraTimeStarted.value = state.extraTimeStarted;
+	extraTimeExhausted.value = state.extraTimeExhausted;
+	timerFrozenAtZero.value = state.timerFrozenAtZero;
+	enableFinishBtn.value = state.enableFinishBtn;
+
+	if (state.openGoldenStrike) {
 		openGoldenStrikeDialog();
-		return;
-	}
-
-	if (extraStartedAt) {
-		const extraEnd = extraStartedAt + extraSeconds() * 1000;
-		regulationTimeExhausted.value = true;
-		extraTimeStarted.value = true;
-		regulationTimer.value = extraEnd;
-		if (extraEnd <= now) {
-			extraTimeExhausted.value = true;
-			timerFrozenAtZero.value = true;
-			enableFinishBtn.value = false;
-		}
-		return;
-	}
-
-	regulationTimer.value = regulationEnd;
-	if (regulationEnd <= now) {
-		regulationTimeExhausted.value = true;
-		timerFrozenAtZero.value = true;
-		enableFinishBtn.value = false;
 	}
 };
 
 const resumeLiveMatch = async () => {
 	startLoader("Loading the live match...");
+	// Hold scorecard auto-save until the server's saved stats are hydrated, so resuming
+	// can never overwrite the preserved score with blank zeroed rows.
+	scorecardLoading.value = true;
 	try {
 		const response = await matchService.getById(props.match.id);
 		syncMatchCardFromApi(response.data);
-		await fetchLineup();
+		await Promise.all([
+			fetchLineup(),
+			teamDetails.value.length < 2 && props.match?.season_id
+				? rosterStore.fetchTeamDetails(props.match.season_id)
+				: null,
+		]);
+		syncTeamDetails();
 		showMatchManager.value = true;
 		lock.value = true;
 		matchStarted.value = true;
@@ -1862,6 +1893,7 @@ const resumeLiveMatch = async () => {
 		console.error("Failed to resume the live match", error);
 		notify.error(apiMessage(error, "The live match could not be loaded."));
 	} finally {
+		scorecardLoading.value = false;
 		pauseLoader();
 	}
 };
@@ -1873,8 +1905,7 @@ const loadScorecard = async () => {
 		const response = await matchService.getStats(props.match.id);
 		const saved = new Map((response.data || []).map((item) => [item.player_id, item]));
 		[...scorecard.value.team1.players, ...scorecard.value.team2.players].forEach((player) => {
-			const stat = saved.get(player.id);
-			if (!stat) return;
+			const stat = saved.get(player.id) || {};
 			player.coins = stat.coins_pocketed || 0;
 			player.opponent = stat.opponent_coins_pocketed || 0;
 			player.single = stat.single_fines || (!stat.double_fines ? stat.coins_fined || 0 : 0);
@@ -2153,6 +2184,7 @@ const finishMatch = async (forcefully = false) => {
 
 onUnmounted(() => {
 	stopClockTick();
+	stopSessionKeepAlive();
 	stopTossSpin();
 });
 
