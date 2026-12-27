@@ -698,6 +698,7 @@ const regulationSeconds = () => settingsStore.regulation_minutes * 60;
 const extraSeconds = () => settingsStore.extra_minutes * 60;
 
 onMounted(() => {
+	syncTeamDetails();
 	if (!settingsStore.loaded) settingsStore.fetchSettings().catch(() => undefined);
 	// A match alert opens /schedule#match-<id>; cards render after the schedule loads, so each card checks for itself.
 	if (typeof window !== "undefined" && window.location.hash === `#match-${props.match.id}`) {
@@ -768,6 +769,15 @@ const ensureLineupConfirmed = async () => {
 	// A Golden Strike match is decided by picking a winner, with no scorecard
 	// players, so there is no playing two to confirm.
 	if (isGoldenStrikeCategory(props.match.category)) return true;
+	syncTeamDetails();
+	if (teamDetails.value.length < 2 && props.match?.season_id) {
+		try {
+			await rosterStore.fetchTeamDetails(props.match.season_id);
+			syncTeamDetails();
+		} catch {
+			// Fall back to whatever team details are already loaded.
+		}
+	}
 	await fetchLineup();
 	const choices = lineupChoices(lineupTeams(), savedLineup.value);
 	if (!needsLineupConfirmation(choices)) return true;
@@ -1607,12 +1617,18 @@ const emptyHeadToHead = () => ({
 });
 
 const openMatchManagementDialog = async (options = {}) => {
+	matchObject.value.toss_outcome = tossDecided(props.match.toss_outcome) ? props.match.toss_outcome : null;
+	syncTeamDetails();
 	startLoader();
 	try {
 		await Promise.all([
 			statsStore.fetchHeadToHead(props.match.team1, props.match.team2),
 			fetchLineup(),
+			teamDetails.value.length < 2 && props.match?.season_id
+				? rosterStore.fetchTeamDetails(props.match.season_id)
+				: null,
 		]);
+		syncTeamDetails();
 		const key =
 			props.match.team1 < props.match.team2
 				? `${props.match.team1}-${props.match.team2}`
@@ -2140,11 +2156,11 @@ onUnmounted(() => {
 	stopTossSpin();
 });
 
-onUpdated(() => {
+function syncTeamDetails() {
 	const next =
 		rosterStore.teams
 			.get(props.match.season_id)
-			?.filter((team) => team.team_id === props.match.team1 || team.team_id === props.match.team2) || [];
+			?.filter((team) => Number(team.team_id) === Number(props.match.team1) || Number(team.team_id) === Number(props.match.team2)) || [];
 	const current = teamDetails.value || [];
 	const same =
 		next.length === current.length &&
@@ -2153,6 +2169,10 @@ onUpdated(() => {
 				team.team_id === current[index]?.team_id && team.players?.length === current[index]?.players?.length,
 		);
 	if (!same) teamDetails.value = next;
+}
+
+onUpdated(() => {
+	syncTeamDetails();
 });
 
 watch(teamDetails, () => {
