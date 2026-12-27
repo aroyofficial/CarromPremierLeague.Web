@@ -296,8 +296,9 @@
 							<b>{{ stats?.team1_net_points || 0 }} - {{ stats?.team2_net_points || 0 }}</b>
 						</div>
 						<div>Match {{ match.order }}</div>
+						<div class="text-center mb-2">{{ getStatusText() }}</div>
 						<div
-							class="border-bottom text-center"
+							class="text-center"
 							v-if="match.toss_outcome !== TossOutcome.NotDecided"
 						>
 							{{
@@ -309,7 +310,6 @@
 							}}
 							won the toss
 						</div>
-						<div class="text-center">{{ getStatusText() }}</div>
 					</div>
 					<div class="col-4 d-flex align-items-center flex-column info-team">
 						<div class="mb-2">
