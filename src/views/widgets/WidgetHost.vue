@@ -15,12 +15,15 @@ import { widgetService } from "@/services/widgetService";
 import { areas } from "@/utils/realtimeRules";
 import { useLive } from "@/utils/useLive";
 import { computeClockOffset, trackClockOffset } from "@/utils/widgetFlow";
+import { patchSnapshotMatchStats } from "@/utils/widgetScore";
 import BroadcastStageScene from "./BroadcastStageScene.vue";
 
 // The overlay is designed for a 1920x1080 browser source and scales down for smaller screens.
 const DESIGN_WIDTH = 1920;
 const DESIGN_HEIGHT = 1080;
 const INACTIVE_MESSAGE = "This widget link is no longer active.";
+const WIDGET_FAST_POLL_MS = 2000;
+const WIDGET_SLOW_POLL_MS = 15000;
 
 const route = useRoute();
 const snapshot = ref(null);
@@ -34,6 +37,9 @@ const syncedNowMs = computed(() => clientNowMs.value + clockOffsetMs.value);
 let tickHandle = null;
 let previousHtmlBg = "";
 let clockSamples = [];
+let snapshotVersion = 0;
+let inFlight = false;
+let pendingReload = false;
 
 const load = async () => {
 	const current = token.value;
@@ -41,9 +47,15 @@ const load = async () => {
 		status.value = "inactive";
 		return;
 	}
+	if (inFlight) {
+		pendingReload = true;
+		return;
+	}
+	inFlight = true;
+	const requestVersion = ++snapshotVersion;
 	try {
 		const response = await widgetService.snapshot(current);
-		if (current !== token.value) return;
+		if (current !== token.value || requestVersion !== snapshotVersion) return;
 		const data = response?.data || null;
 		snapshot.value = data;
 		if (data?.server_now) {
@@ -61,7 +73,30 @@ const load = async () => {
 			snapshot.value = null;
 			status.value = "inactive";
 		}
+	} finally {
+		inFlight = false;
+		if (pendingReload) {
+			pendingReload = false;
+			load();
+		}
 	}
+};
+
+const handleLiveUpdate = (event) => {
+	if (event?.eventType === "match.stats.updated" && snapshot.value) {
+		const { snapshot: next, patched } = patchSnapshotMatchStats(
+			snapshot.value,
+			event.payload?.match_id,
+			event.payload?.stats,
+		);
+		if (patched) {
+			snapshotVersion += 1;
+			snapshot.value = next;
+			clientNowMs.value = Date.now();
+			return;
+		}
+	}
+	load();
 };
 
 const fit = () => {
@@ -70,9 +105,15 @@ const fit = () => {
 	scale.value = Math.min(widthRatio, heightRatio) || 1;
 };
 
-useLive(load, { areas: areas.widget });
+useLive(handleLiveUpdate, {
+	areas: areas.widget,
+	fastMs: WIDGET_FAST_POLL_MS,
+	slowMs: WIDGET_SLOW_POLL_MS,
+});
 
 watch(token, () => {
+	snapshotVersion += 1;
+	pendingReload = false;
 	snapshot.value = null;
 	status.value = "loading";
 	load();

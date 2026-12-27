@@ -121,7 +121,7 @@ export const keepFresh = (refresh, { watch, fastMs, slowMs, env = globalThis }) 
 		if (connected || dropped) refresh();
 	};
 	arm("off");
-	const stop = watch({ onEvent: () => refresh(), onState: arm });
+	const stop = watch({ onEvent: (body) => refresh(body), onState: arm });
 	return () => {
 		env.clearInterval(timer);
 		timer = 0;

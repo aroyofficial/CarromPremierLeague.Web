@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { awaitsCompletion, firstName, fixtureWindow, isConcluded, resultLine, scorecardTotals, sideFines, statusLabel, tossLine, matchLabel } from "./widgetScore.js";
+import { awaitsCompletion, firstName, fixtureWindow, isConcluded, patchSnapshotMatchStats, resultLine, scorecardTotals, sideFines, statusLabel, tossLine, matchLabel } from "./widgetScore.js";
 
 const team1 = { id: 1, name: "Alpha", logo_url: null };
 const team2 = { id: 2, name: "Beta", logo_url: null };
@@ -126,4 +126,31 @@ test("fixture window keeps the next open match in view", () => {
 test("short fixture lists are returned whole", () => {
 	const matches = [{ id: 1, status: 1 }, { id: 2, status: 1 }];
 	assert.equal(fixtureWindow(matches, 12), matches);
+});
+
+test("pushed live stats patch active_match and scorecard snapshots in place without losing player metadata", () => {
+	const seasonSnapshot = {
+		type: "season_flow",
+		active_match: {
+			match: { id: 12, status: 2 },
+			players: {
+				team1: [{ player_id: 101, name: "Arijit Roy", coins_pocketed: 2, opponent_coins_pocketed: 0, single_fines: 0, double_fines: 0, strikers_pocketed: 0, coins_fined: 0, shots_taken: 4 }],
+				team2: [{ player_id: 202, name: "Rohan Sen", coins_pocketed: 1, opponent_coins_pocketed: 0, single_fines: 0, double_fines: 0, strikers_pocketed: 0, coins_fined: 0, shots_taken: 3 }],
+			},
+		},
+	};
+	const { snapshot: updated, patched } = patchSnapshotMatchStats(seasonSnapshot, 12, [
+		{ player_id: 101, coins_pocketed: 5, opponent_coins_pocketed: 1, single_fines: 1, double_fines: 0, strikers_pocketed: 2, coins_fined: 1, shots_taken: 8 },
+	]);
+	assert.equal(patched, true);
+	assert.equal(updated.active_match.players.team1[0].name, "Arijit Roy");
+	assert.equal(updated.active_match.players.team1[0].coins_pocketed, 5);
+	assert.equal(updated.active_match.players.team1[0].strikers_pocketed, 2);
+	assert.equal(updated.active_match.players.team2[0].coins_pocketed, 1);
+	// Original snapshot stays unmutated.
+	assert.equal(seasonSnapshot.active_match.players.team1[0].coins_pocketed, 2);
+
+	const ignored = patchSnapshotMatchStats(seasonSnapshot, 999, [{ player_id: 101, coins_pocketed: 9 }]);
+	assert.equal(ignored.patched, false);
+	assert.equal(ignored.snapshot, seasonSnapshot);
 });

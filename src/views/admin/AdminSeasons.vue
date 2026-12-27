@@ -165,7 +165,7 @@ import EntityImage from "@/components/EntityImage.vue";
 import { areas } from "@/utils/realtimeRules";
 import { settlePageLoader } from "@/utils/common";
 import { useAdminLive } from "@/utils/useLive";
-import { isSeasonUpcoming } from "@/utils/season";
+import { isSeasonStartingToday, isSeasonUpcoming } from "@/utils/season";
 import { DEFAULT_ROUNDS, MAX_ROUNDS, clampRounds, leagueMatchCount, roundsWords, scheduleButton } from "@/utils/seasonSchedule";
 
 const isPhone = useIsPhone();
@@ -183,10 +183,15 @@ const loading = ref(false);
 const search = ref("");
 const schedulingId = ref(null);
 
+const SCHEDULED_STATUS = 1;
+
 const actionFor = (season) => {
 	const facts = seasonFacts.value[season.id];
 	if (!facts) return null;
-	return scheduleButton(facts.teams, isSeasonUpcoming(season), facts.matches);
+	return scheduleButton(facts.teams, isSeasonUpcoming(season), facts.matches, {
+		startsToday: isSeasonStartingToday(season),
+		hasStartedOrPlayed: Boolean(facts.hasStartedOrPlayed),
+	});
 };
 
 const loadFacts = async (seasonList) => {
@@ -196,7 +201,9 @@ const loadFacts = async (seasonList) => {
 				adminApi.seasons.teams(season.id),
 				adminApi.matches.list(season.id),
 			]);
-			return [season.id, { teams: (unwrap(teamResponse) || []).length, matches: (unwrap(matchResponse) || []).length }];
+			const matchList = unwrap(matchResponse) || [];
+			const hasStartedOrPlayed = matchList.some((match) => Number(match.status) !== SCHEDULED_STATUS);
+			return [season.id, { teams: (unwrap(teamResponse) || []).length, matches: matchList.length, hasStartedOrPlayed }];
 		}),
 	);
 	seasonFacts.value = Object.fromEntries(entries);

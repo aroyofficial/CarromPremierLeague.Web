@@ -18,6 +18,13 @@ test("fewer than four teams or a season that is not upcoming stays hidden", () =
 	assert.equal(scheduleButton(6, false, 15), null);
 });
 
+test("a season starting today can be scheduled or rescheduled only before any match is started or played", () => {
+	assert.equal(scheduleButton(6, false, 0, { startsToday: true, hasStartedOrPlayed: false }), "schedule");
+	assert.equal(scheduleButton(6, false, 15, { startsToday: true, hasStartedOrPlayed: false }), "reschedule");
+	assert.equal(scheduleButton(6, false, 15, { startsToday: true, hasStartedOrPlayed: true }), null);
+	assert.equal(scheduleButton(3, false, 0, { startsToday: true, hasStartedOrPlayed: false }), null);
+});
+
 test("each pair meets once unless the admin asks for more", () => {
 	assert.equal(DEFAULT_ROUNDS, 1);
 	assert.equal(clampRounds(undefined), 1);

@@ -10,6 +10,11 @@ export const isSeasonUpcoming = (season) => {
 	return Boolean(start && start.isAfter(today()));
 };
 
+export const isSeasonStartingToday = (season) => {
+	const start = asDate(season?.start_date);
+	return Boolean(start && start.isSame(today(), "day"));
+};
+
 export const isSeasonFinished = (season) => {
 	const end = asDate(season?.end_date);
 	return Boolean(end && end.isBefore(today()));

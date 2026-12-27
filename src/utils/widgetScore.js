@@ -205,3 +205,70 @@ export const fixtureWindow = (matches = [], size = 10) => {
 	const start = Math.min(Math.max(0, anchor - 3), matches.length - size);
 	return matches.slice(start, start + size);
 };
+
+const STAT_KEYS = [
+	"coins_pocketed",
+	"opponent_coins_pocketed",
+	"single_fines",
+	"double_fines",
+	"strikers_pocketed",
+	"coins_fined",
+	"shots_taken",
+];
+
+const patchPlayersMap = (players, byPlayer) => {
+	if (!players || typeof players !== "object") return { players, changed: false };
+	let changed = false;
+	const next = { ...players };
+	for (const side of ["team1", "team2"]) {
+		const rows = Array.isArray(players[side]) ? players[side] : null;
+		if (!rows) continue;
+		let sideChanged = false;
+		const updatedRows = rows.map((player) => {
+			const stat = byPlayer.get(Number(player.player_id));
+			if (!stat) return player;
+			sideChanged = true;
+			const merged = { ...player };
+			for (const key of STAT_KEYS) {
+				if (key in stat) merged[key] = Number(stat[key] || 0);
+			}
+			return merged;
+		});
+		if (sideChanged) {
+			next[side] = updatedRows;
+			changed = true;
+		}
+	}
+	return { players: changed ? next : players, changed };
+};
+
+// Applies a pushed live scorecard update directly to the current widget snapshot so scores change with zero extra round-trip.
+export const patchSnapshotMatchStats = (snapshot, matchId, stats) => {
+	if (!snapshot || matchId == null || !Array.isArray(stats) || !stats.length) {
+		return { snapshot, patched: false };
+	}
+	const targetId = Number(matchId);
+	const byPlayer = new Map(stats.map((row) => [Number(row.player_id), row]));
+	let patched = false;
+	const next = { ...snapshot };
+
+	if (Number(snapshot.match?.id) === targetId && snapshot.players) {
+		const result = patchPlayersMap(snapshot.players, byPlayer);
+		if (result.changed) {
+			next.players = result.players;
+			patched = true;
+		}
+	}
+
+	for (const slot of ["active_match", "pinned_match", "last_completed_match", "next_scheduled_match"]) {
+		const bundle = snapshot[slot];
+		if (!bundle || Number(bundle.match?.id) !== targetId || !bundle.players) continue;
+		const result = patchPlayersMap(bundle.players, byPlayer);
+		if (result.changed) {
+			next[slot] = { ...bundle, players: result.players };
+			patched = true;
+		}
+	}
+
+	return { snapshot: patched ? next : snapshot, patched };
+};

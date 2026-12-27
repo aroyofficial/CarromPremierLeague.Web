@@ -28,7 +28,7 @@ test("a signed-out tab reads the public stream once for every screen", async () 
 	hub.watch({ areas: ["teams"] });
 	assert.equal(opened.length, 1);
 	assert.equal(await opened[0].url(), "https://api.test/realtime/public");
-	assert.deepEqual(opened[0].events, ["league.invalidated", "admin.invalidated", "admin.login_request.changed"]);
+	assert.deepEqual(opened[0].events, ["league.invalidated", "match.stats.updated", "admin.invalidated", "admin.login_request.changed"]);
 	assert.equal(hub.mode(), "public");
 });
 

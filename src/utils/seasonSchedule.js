@@ -1,6 +1,9 @@
-// The season screen shows one action, and only for an upcoming season with a full group.
-export function scheduleButton(teamCount, upcoming, matchCount) {
-	if (!upcoming || Number(teamCount) < 4) return null;
+// The season screen shows one action for an upcoming season with a full group,
+// or on the season's start date before any match has started or been played.
+export function scheduleButton(teamCount, upcoming, matchCount, { startsToday = false, hasStartedOrPlayed = false } = {}) {
+	if (Number(teamCount) < 4) return null;
+	const canBuild = Boolean(upcoming) || (Boolean(startsToday) && !hasStartedOrPlayed);
+	if (!canBuild) return null;
 	return Number(matchCount) > 0 ? "reschedule" : "schedule";
 }
 

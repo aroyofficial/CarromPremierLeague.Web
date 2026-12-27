@@ -50,8 +50,9 @@ test("a screen ignores writes it does not display", () => {
 });
 
 test("every notice type reduces to one area", () => {
-	assert.deepEqual(EVENT_TYPES, ["league.invalidated", "admin.invalidated", "admin.login_request.changed"]);
+	assert.deepEqual(EVENT_TYPES, ["league.invalidated", "match.stats.updated", "admin.invalidated", "admin.login_request.changed"]);
 	assert.equal(areaOf({ eventType: "league.invalidated", payload: { area: "gallery" } }), "gallery");
+	assert.equal(areaOf({ eventType: "match.stats.updated", payload: { match_id: 4, stats: [] } }), "matches");
 	assert.equal(areaOf({ eventType: "admin.invalidated", payload: { area: "admins" } }), "admins");
 	assert.equal(areaOf({ eventType: "admin.invalidated", payload: { area: "me" } }), "me");
 	assert.equal(areaOf({ eventType: "admin.login_request.changed", payload: {} }), "loginRequest");

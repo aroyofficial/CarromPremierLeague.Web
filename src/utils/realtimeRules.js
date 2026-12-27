@@ -9,7 +9,12 @@ export const STALE_MS = 35000;
 // A connection that never opens (a sleeping host, a hung proxy) is abandoned and retried.
 export const CONNECT_TIMEOUT_MS = 20000;
 
-export const EVENT_TYPES = ["league.invalidated", "admin.invalidated", "admin.login_request.changed"];
+export const EVENT_TYPES = [
+	"league.invalidated",
+	"match.stats.updated",
+	"admin.invalidated",
+	"admin.login_request.changed",
+];
 
 const LEAGUE = ["matches", "seasons", "teams", "players", "countries", "rosters", "settings", "gallery"];
 
@@ -26,7 +31,7 @@ export const areas = {
 	adminDashboard: [...LEAGUE, "admins"],
 	adminMatches: ["matches", "seasons", "teams", "players", "rosters", "settings"],
 	adminTeams: ["teams"],
-	adminSeasons: ["seasons", "teams"],
+	adminSeasons: ["seasons", "teams", "matches"],
 	adminPlayers: ["players", "countries"],
 	adminRosters: ["rosters", "seasons", "teams", "players"],
 	adminGallery: ["gallery", "seasons"],
@@ -44,6 +49,7 @@ export const areas = {
 // Every notice type reduces to one area, so every screen handles every notice the same way.
 export const areaOf = (body) => {
 	if (body?.eventType === "admin.login_request.changed") return "loginRequest";
+	if (body?.eventType === "match.stats.updated") return body?.payload?.area || "matches";
 	return body?.payload?.area || null;
 };
 
@@ -55,9 +61,9 @@ export const areaMatches = (body, watched) => {
 };
 
 // A refetch waits while the screen has unsaved edits, so a notice never overwrites what someone is typing.
-export const guarded = (refresh, paused) => () => {
+export const guarded = (refresh, paused) => (...args) => {
 	if (paused?.()) return undefined;
-	return refresh();
+	return refresh(...args);
 };
 
 export const acceptEvent = (body, seenIds) => {
