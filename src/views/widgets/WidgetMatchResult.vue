@@ -7,7 +7,9 @@
 				<span v-if="seasonName" class="bc-dot"></span>
 				<span>{{ matchLabel(match) }}</span>
 			</div>
-			<span class="bc-badge is-final">{{ match.golden_strike ? "Golden Strike Result" : "Full Time" }}</span>
+			<span class="bc-badge is-final">{{
+				isSurrendered ? "Surrender" : match.golden_strike ? "Golden Strike Result" : "Full Time"
+			}}</span>
 		</header>
 
 		<div class="res-hero">
@@ -17,14 +19,15 @@
 				</div>
 				<div class="res-team-copy">
 					<h2>{{ match.team1?.name || "TBD" }}</h2>
-					<div class="bc-pips" aria-hidden="true">
+					<div v-if="!isSurrendered" class="bc-pips" aria-hidden="true">
 						<span v-for="(lit, idx) in coinPips(totals.team1)" :key="idx" class="bc-pip" :class="{ 'is-lit': lit }"></span>
 					</div>
 				</div>
 			</div>
 
 			<div class="res-score-box">
-				<div class="res-score">
+				<div v-if="isSurrendered" class="res-surrender-label">SURRENDER</div>
+				<div v-else class="res-score">
 					<span>{{ totals.team1 }}</span>
 					<span class="res-dash">–</span>
 					<span>{{ totals.team2 }}</span>
@@ -34,7 +37,7 @@
 			<div class="res-team is-away" :class="{ 'is-winner': match.outcome === 2 }">
 				<div class="res-team-copy">
 					<h2>{{ match.team2?.name || "TBD" }}</h2>
-					<div class="bc-pips" aria-hidden="true">
+					<div v-if="!isSurrendered" class="bc-pips" aria-hidden="true">
 						<span v-for="(lit, idx) in coinPips(totals.team2)" :key="idx" class="bc-pip" :class="{ 'is-lit': lit }"></span>
 					</div>
 				</div>
@@ -44,11 +47,11 @@
 			</div>
 		</div>
 
-		<div v-if="resultLine(match)" class="res-banner bc-rise" style="--i: 3">
+		<div v-if="resultLine(match)" class="res-banner bc-rise" :class="{ 'is-surrender': isSurrendered }" style="--i: 3">
 			<span>{{ resultLine(match) }}</span>
 		</div>
 
-		<div class="res-columns">
+		<div v-if="!isSurrendered" class="res-columns">
 			<div v-for="side in sides" :key="side.key" class="res-col">
 				<h3>{{ side.team?.name || "TBD" }}</h3>
 				<div class="res-rows">
@@ -88,6 +91,7 @@ const props = defineProps({
 });
 
 const match = computed(() => props.bundle?.match || {});
+const isSurrendered = computed(() => match.value?.surrendered_by != null);
 const players = computed(() => props.bundle?.players || { team1: [], team2: [] });
 const totals = computed(() => scorecardTotals(players.value));
 const sides = computed(() => [
@@ -157,6 +161,15 @@ const sides = computed(() => [
 	color: var(--bc-accent);
 }
 
+.res-surrender-label {
+	padding: 14px 4px;
+	font-size: 32px;
+	font-weight: 900;
+	letter-spacing: 0.14em;
+	line-height: 1;
+	color: var(--bc-accent-soft);
+}
+
 .res-banner {
 	margin: 0 44px 24px;
 	padding: 12px 24px;
@@ -168,6 +181,10 @@ const sides = computed(() => [
 	font-weight: 800;
 	letter-spacing: 0.03em;
 	color: var(--bc-accent-soft);
+}
+
+.res-banner.is-surrender {
+	margin-bottom: 36px;
 }
 
 .res-columns {

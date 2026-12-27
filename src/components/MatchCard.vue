@@ -106,6 +106,16 @@
 								</div>
 							</article>
 						</div>
+						<div v-if="canSurrender()" class="team-surrender-action">
+							<el-button
+								type="danger"
+								plain
+								:aria-label="`Surrender ${teamLabel(match.team1) || 'team 1'}`"
+								@click="surrenderTeam(match.team1)"
+							>
+								Surrender
+							</el-button>
+						</div>
 					</div>
 					<div
 						class="col d-flex flex-column gap-0 align-items-center justify-content-center"
@@ -222,6 +232,16 @@
 								</div>
 							</article>
 						</div>
+						<div v-if="canSurrender()" class="team-surrender-action">
+							<el-button
+								type="danger"
+								plain
+								:aria-label="`Surrender ${teamLabel(match.team2) || 'team 2'}`"
+								@click="surrenderTeam(match.team2)"
+							>
+								Surrender
+							</el-button>
+						</div>
 					</div>
 				</div>
 			</div>
@@ -252,6 +272,16 @@
 								</div>
 								<div>{{ item.first_name }} {{ item.last_name }}</div>
 							</div>
+						</div>
+						<div v-if="canSurrender()" class="team-surrender-action">
+							<el-button
+								type="danger"
+								plain
+								:aria-label="`Surrender ${teamLabel(match.team1) || 'team 1'}`"
+								@click="surrenderTeam(match.team1)"
+							>
+								Surrender
+							</el-button>
 						</div>
 					</div>
 					<div
@@ -299,18 +329,20 @@
 								<div>{{ item.first_name }} {{ item.last_name }}</div>
 							</div>
 						</div>
+						<div v-if="canSurrender()" class="team-surrender-action">
+							<el-button
+								type="danger"
+								plain
+								:aria-label="`Surrender ${teamLabel(match.team2) || 'team 2'}`"
+								@click="surrenderTeam(match.team2)"
+							>
+								Surrender
+							</el-button>
+						</div>
 					</div>
 				</div>
 			</div>
 			<template #footer>
-				<div v-if="canSurrender()" class="dialog-footer">
-					<el-button type="danger" plain @click="surrenderTeam(match.team1)">
-						Surrender {{ teamLabel(match.team1) || "team 1" }}
-					</el-button>
-					<el-button type="danger" plain @click="surrenderTeam(match.team2)">
-						Surrender {{ teamLabel(match.team2) || "team 2" }}
-					</el-button>
-				</div>
 				<div
 					v-if="showMatchManager"
 					class="dialog-footer"
@@ -2222,6 +2254,12 @@ defineExpose({ open: openMatchManagementDialog });
 	box-shadow: 0 0.5rem 1rem rgba(0, 0, 0, 0.2);
 }
 
+.team-surrender-action {
+	display: flex;
+	justify-content: center;
+	margin: 16px 0;
+}
+
 #match-live-info {
 	height: calc(100vh - 130px);
 }
@@ -2283,7 +2321,7 @@ defineExpose({ open: openMatchManagementDialog });
 
 .team-scorecard {
 	width: min(100%, 440px);
-	max-height: calc(100vh - 280px);
+	max-height: calc(100vh - 340px);
 	overflow: auto;
 	border-radius: 12px;
 	box-shadow: 0 8px 24px rgba(0, 0, 0, 0.08);

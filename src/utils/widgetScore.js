@@ -150,6 +150,13 @@ const surrenderSentence = (match) => {
 	}
 	const giverName = giver?.name || "One team";
 	const receiverName = receiver?.name || "The other team";
+	const category = match?.category != null ? Number(match.category) : 1;
+	if (category === 2) {
+		return `${giverName} surrendered. ${receiverName} wins the Final.`;
+	}
+	if (category !== 1) {
+		return `${giverName} surrendered. ${receiverName} wins the match.`;
+	}
 	return `${giverName} surrendered. ${receiverName} is awarded 2 points.`;
 };
 

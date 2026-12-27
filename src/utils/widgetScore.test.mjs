@@ -91,6 +91,14 @@ test("a surrender names the team that gave up and awards 2 points", () => {
 		"Alpha surrendered. Beta is awarded 2 points.",
 	);
 	assert.equal(resultLine({ status: 3, outcome: 2, team1, team2, net_points: 4 }), "Beta won by 4 coins");
+	assert.equal(
+		resultLine({ status: 3, category: 3, outcome: 2, team1, team2, net_points: 0, surrendered_by: 1 }),
+		"Alpha surrendered. Beta wins the match.",
+	);
+	assert.equal(
+		resultLine({ status: 3, category: 2, outcome: 1, team1, team2, net_points: 0, surrendered_by: 2 }),
+		"Beta surrendered. Alpha wins the Final.",
+	);
 });
 
 test("a finished match awaits completion until concluded_at is set", () => {
