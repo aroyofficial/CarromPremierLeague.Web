@@ -549,13 +549,15 @@
 				</p>
 			</div>
 			<template #footer>
-				<el-button type="primary" :disabled="tossSpinning || savingToss" @click="closeTossDialog()">Back</el-button>
-				<el-button v-if="!tossLanded" type="success" :disabled="tossSpinning" @click="startToss()">
-					{{ tossSpinning ? "Tossing" : "Toss" }}
-				</el-button>
-				<el-button v-else type="success" :loading="savingToss" class="me-2" @click="confirmToss()">
-					Continue
-				</el-button>
+				<div class="toss-dialog-footer">
+					<el-button type="primary" :disabled="tossSpinning || savingToss" @click="closeTossDialog()">Back</el-button>
+					<el-button v-if="!tossLanded" type="success" :disabled="tossSpinning" @click="startToss()">
+						{{ tossSpinning ? "Tossing" : "Toss" }}
+					</el-button>
+					<el-button v-else type="success" :loading="savingToss" class="me-2" @click="confirmToss()">
+						Continue
+					</el-button>
+				</div>
 			</template>
 		</el-dialog>
 		<el-dialog
@@ -2730,5 +2732,9 @@ defineExpose({ open: openMatchManagementDialog });
 	margin: 0;
 	text-align: center;
 	font-weight: 600;
+}
+
+.toss-dialog-footer {
+	margin-top: 16px;
 }
 </style>
